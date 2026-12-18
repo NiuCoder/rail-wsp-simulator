@@ -1,0 +1,32 @@
+#tour-start { white-space: nowrap; }
+#tour {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  overflow: hidden; background: transparent; color: #edf6ff;
+}
+#tour::backdrop { background: transparent; }
+.tour-ring {
+  position: absolute; border: 2px solid #6ecaff; border-radius: 10px;
+  box-shadow: 0 0 0 200vmax rgb(3 12 22 / 64%); pointer-events: none;
+}
+.tour-card {
+  position: absolute; width: min(350px, 100vw - 24px); padding: 18px 21px 20px;
+  max-height: calc(100vh - 24px); overflow: auto; border-radius: 14px;
+  background: #142535; border: 1px solid #39546a; box-shadow: 0 15px 55px #01081266;
+}
+.tour-row { display: flex; justify-content: space-between; align-items: center; }
+.tour-row strong { font-size: 13px; color: #89d1ff; }
+.tour-track { margin-top: 10px; height: 3px; background: #33495a; }
+.tour-track div { height: 100%; background: #59b9ff; }
+#tour h2 { margin: 18px 0 8px; color: inherit; font-size: 18px; line-height: 1.4; }
+#tour p { margin: 0 0 20px; font-size: 14px; line-height: 1.7; color: #cbdbe9; }
+#tour button { border: 0; font-size: 13px; background: transparent; color: #cbdbe9; cursor: pointer; padding: 4px; }
+#tour button:disabled { visibility: hidden; }
+#tour #tour-next { padding: 9px 16px; background: #66c2ff; color: #051f32; border-radius: 8px; font-weight: 600; }
+#tour button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-width: 1180px) {
+  .stage:has(#tour-start) .run #scene-label { display: none; }
+  .stage:has(#tour-start) .actions { gap: 4px; }
+  .stage:has(#tour-start) .btn { padding-inline: 7px; }
+}
+html:has(#tour[open]) { overflow: hidden; }

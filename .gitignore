@@ -1,0 +1,10 @@
+node_modules/
+dist/
+tmp/
+output/
+outputs/
+AT2.0_PROGRAM_V2.0/
+AT2.0_PROGRAM_V2.0.zip
+/*.docx
+/*.pdf
+.DS_Store

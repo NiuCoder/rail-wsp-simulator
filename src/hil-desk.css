@@ -1,0 +1,9 @@
+.hil-desk[hidden], .hil-controls[hidden], .hil-superseded { display: none !important; }
+.hil-desk { font-size: 12px; line-height: 1.6; margin: 8px 0 12px; padding: 10px; border: 1px solid var(--line, #cbd5de); border-radius: 9px; background: rgba(57,145,193,.07); }
+.hil-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.hil-controls select { width: 100%; min-width: 0; }
+.hil-desk summary { cursor: pointer; margin-top: 4px; font-weight: 600; }
+.hil-live, .hil-devices, .hil-last, .hil-list { white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hil-list { max-height: 220px; overflow: auto; }
+.hil-desk button { margin: 6px 0; }
+.left:has(.hil-desk:not([hidden]) .hil-controls:not([hidden])) .lever { height: 172px; }

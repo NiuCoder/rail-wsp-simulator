@@ -1,0 +1,18 @@
+#hil-tools { margin: 12px 0; font-size: 13px; line-height: 1.6; }
+#hil-tools[hidden], #hil-tools [hidden] { display:none !important }
+#hil-tools pre { font: inherit; white-space: pre-line; margin: 6px 0; font-variant-numeric: tabular-nums }
+#hil-tools button, #hil-tools a { margin: 3px 2px; }
+#hil-scope { color-scheme:dark; background:#101c26; border:1px solid #354959; color:#e5f0fa; border-radius:14px; width:min(1050px,94vw); max-height:90vh; padding:0; overflow:auto; font:13px/1.55 system-ui; font-variant-numeric:tabular-nums }
+#hil-scope::backdrop { background:#06131ece }
+#hil-scope header,#hil-scope .scope-bar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 18px; }
+#hil-scope header { position:sticky; top:0; background:#182c3b; z-index:1; }
+#hil-scope strong { font-size:16px; margin-right:auto }
+#hil-scope :is(button,select,a) { display:inline-flex; width:auto; min-height:32px; color:#e1f0ff; border:1px solid #446179; border-radius:6px; background:#213749; padding:5px 10px; cursor:pointer; text-decoration:none }
+#hil-scope :is(button,a):hover { background:#315879 }
+#hil-scope .scope-data { padding:0 18px 15px; overflow:auto }
+#hil-scope table { width:100%; white-space:nowrap; border-collapse:collapse; font-size:12px; color:inherit }
+#hil-scope :is(td,th) { padding:6px 5px; text-align:right; border-bottom:1px solid #324555; color:inherit; background:transparent }
+#hil-scope tr.selected { color:#6cd5ff; background:#15334a }
+#hil-scope pre { margin:6px 0; white-space:pre-wrap; font:inherit; color:#b5c9db }
+#hil-scope canvas { display:block; position:static; width:100%; height:360px; cursor:crosshair; background:#0a151e; border-radius:8px; pointer-events:auto }
+#hil-scope .scope-alert { color:#ffce83; padding:0 18px 6px; }
