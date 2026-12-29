@@ -22,8 +22,13 @@ function sockets(t) {
   const list = [];
   t.mock.method(dgram,'createSocket',()=>{
     const socket = Object.assign(new EventEmitter(), {
+      memberships: [],
+      multicastIf: null,
+      ttl: null,
       bind() { this.emit('listening'); }, address:()=>({port:17224}),
-      addMembership(){}, setMulticastInterface(){}, setMulticastTTL(){},
+      addMembership(group, iface){ this.memberships.push({group, iface: iface ?? null}); },
+      setMulticastInterface(iface){ this.multicastIf = iface; },
+      setMulticastTTL(ttl){ this.ttl = ttl; },
       setMulticastLoopback(value){ this.loopback=value; },
       send(buf,port,ip,done){ done?.(); }, close(done){ done?.(); },
     });
@@ -259,7 +264,73 @@ test('external multicast defaults off, loopback interface and explicit overrides
     if (override!==undefined) cfg.multicastLoopback=override;
     await b.connect(cfg);
     assert.equal(list.at(-1).loopback,expected);
+    assert.deepEqual(list.at(-1).memberships,[{group:'239.1.2.3',iface}]);
   }
+});
+
+test('separate rxMulticastGroups subscribes independently from tx host while preserving source and sequence checks',async t=>{
+  const list=sockets(t);
+  const {bridge:b}=fixture(t);
+  const rxGroups=['239.255.0.214','239.255.0.200','239.255.0.201','239.255.0.206','239.255.0.214'];
+  await b.connect({
+    ...shared,
+    host:'239.255.0.239',
+    sourceIp:'10.1.1.1',
+    multicastInterface:'10.1.1.168',
+    rxMulticastGroups:rxGroups,
+  },{auditClock:()=>({})});
+  const sock=list.at(-1);
+  assert.deepEqual(sock.memberships,[
+    {group:'239.255.0.214',iface:'10.1.1.168'},
+    {group:'239.255.0.200',iface:'10.1.1.168'},
+    {group:'239.255.0.201',iface:'10.1.1.168'},
+    {group:'239.255.0.206',iface:'10.1.1.168'},
+  ]);
+  assert.equal(sock.multicastIf,'10.1.1.168');
+  assert.equal(sock.loopback,false);
+  assert.deepEqual(b.snapshot().rxMulticastGroups,['239.255.0.214','239.255.0.200','239.255.0.201','239.255.0.206']);
+  assert.deepEqual(b.audit.config.rxMulticastGroups,b.snapshot().rxMulticastGroups);
+
+  // Explicit sourceIp enforcement and replay rejection still hold
+  b.receiveShared(bmc(1),'10.1.1.99');
+  assert.equal(b.channels.stats[21301].foreign,1);
+  assert.equal(b.brakeReady(),false);
+  b.receiveShared(bmc(2),'10.1.1.1');
+  assert.ok(b.brakeReady());
+  b.receiveShared(bmc(2),'10.1.1.1');
+  assert.equal(b.channels.stats[21301].duplicate,1);
+  b.receiveShared(bmc(1),'10.1.1.1');
+  assert.equal(b.channels.stats[21301].late,1);
+
+  // Unicast tx with multicast rx locks first valid source when sourceIp is empty
+  await b.connect({
+    ...shared,
+    host:'127.0.0.1',
+    multicastInterface:'127.0.0.1',
+    rxMulticastGroups:['239.255.0.214'],
+  });
+  assert.equal(list.at(-1).loopback,true);
+  assert.deepEqual(list.at(-1).memberships,[{group:'239.255.0.214',iface:'127.0.0.1'}]);
+  b.receiveShared(bmc(1),'10.1.1.1');
+  b.receiveShared(bmc(2),'10.1.1.2');
+  assert.equal(b.channels.stats[21301].foreign,1);
+
+  // Empty rxMulticastGroups with a multicast tx host still locks first valid source instead of matching tx host
+  await b.connect({
+    ...shared,
+    host:'239.255.0.239',
+    rxMulticastGroups:[],
+  });
+  assert.deepEqual(list.at(-1).memberships,[]);
+  b.receiveShared(bmc(1),'10.1.1.1');
+  assert.ok(b.brakeReady());
+  b.receiveShared(bmc(2),'10.1.1.2');
+  assert.equal(b.channels.stats[21301].foreign,1);
+
+  // Invalid rxMulticastGroups inputs are rejected
+  await assert.rejects(b.connect({...shared,host:'239.255.0.239',rxMulticastGroups:'239.255.0.214'}),/数组/);
+  await assert.rejects(b.connect({...shared,host:'239.255.0.239',rxMulticastGroups:['10.1.1.1']}),/无效接收组播/);
+  await assert.rejects(b.connect({...shared,host:'239.255.0.239',rxMulticastGroups:['239.255..214']}),/无效接收组播/);
 });
 
 test('preset HIL clears previous traction, prevents acceleration and stops with a positive handle',async t=>{

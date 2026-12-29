@@ -76,10 +76,10 @@ export class ScbBmcBridge {
     this.audit = new HilAudit(clock);
     const {endian,unitN,forceMode,freeDrive,host,sourceIp,slipFeedback,slipDivisor,
       scbCycleMs,bmcCycleMs,bmcTimeoutMs,scbTimeoutMs,presetDirection,directionPolarity,
-      multicastLoopback,maxSameLifeFrames} = this.config;
+      multicastLoopback,maxSameLifeFrames,rxMulticastGroups} = this.config;
     this.audit.config = {endian,unitN,forceMode,freeDrive,host,sourceIp,slipFeedback,slipDivisor,
       scbCycleMs,bmcCycleMs,bmcTimeoutMs,scbTimeoutMs,presetDirection,directionPolarity,
-      multicastLoopback,maxSameLifeFrames,
+      multicastLoopback,maxSameLifeFrames,rxMulticastGroups,
       strictTiming:bmcTimeoutMs <= 90 && scbCycleMs <= 30 && bmcCycleMs <= 30};
     this.audit.mark('连接',true);
   }
@@ -131,6 +131,7 @@ export class ScbBmcBridge {
       // 'trdp-pd' (IEC 61375-2-3 40B header), 'comid8' (8B lightweight header), or 'raw'
       framing: 'trdp-pd',
       multicastGroup: null,
+      rxMulticastGroups: [],
       multicastInterface: null,
       multicastTtl: TRDP_TTL,
       multicastLoopback: false,
@@ -218,8 +219,29 @@ export class ScbBmcBridge {
     }
     const { address } = await lookup(cfg.host, { family: 4 });
     const inputs = prepareInputs(cfg, address);
-    const multicastGroup = cfg.multicastGroup ?? (isMulticastIpv4(address) ? address : null);
-    if (multicastGroup && !isMulticastIpv4(multicastGroup)) throw new Error(`无效组播地址：${multicastGroup}`);
+    const txMulticast = isMulticastIpv4(address);
+    const explicitGroup = cfg.multicastGroup ?? null;
+    if (explicitGroup && !isMulticastIpv4(explicitGroup)) throw new Error(`无效组播地址：${explicitGroup}`);
+    let rxMulticastGroups;
+    if (normalized.rxMulticastGroups !== undefined && normalized.rxMulticastGroups !== null) {
+      if (!Array.isArray(normalized.rxMulticastGroups)) throw new Error('接收组播列表须为数组');
+      const seen = new Set();
+      for (const item of normalized.rxMulticastGroups) {
+        if (typeof item !== 'string') throw new Error(`无效接收组播地址：${item}`);
+        const group = item.trim();
+        if (!isIPv4(group) || !isMulticastIpv4(group)) throw new Error(`无效接收组播地址：${group}`);
+        seen.add(group);
+      }
+      if (explicitGroup) seen.add(explicitGroup);
+      rxMulticastGroups = [...seen];
+    } else {
+      const single = explicitGroup ?? (txMulticast ? address : null);
+      rxMulticastGroups = single ? [single] : [];
+    }
+    const multicastGroup = explicitGroup ?? (normalized.rxMulticastGroups === undefined || normalized.rxMulticastGroups === null
+      ? (txMulticast ? address : null)
+      : (rxMulticastGroups[0] ?? null));
+    const useMulticast = txMulticast || rxMulticastGroups.length > 0;
     if (cfg.sourceIp && (!isIPv4(cfg.sourceIp) || isMulticastIpv4(cfg.sourceIp))) throw new Error('VCU 来源须是单播 IPv4 地址');
     if (normalized.multicastLoopback === undefined) {
       cfg.multicastLoopback = (cfg.multicastInterface || address) === '127.0.0.1';
@@ -227,14 +249,16 @@ export class ScbBmcBridge {
     const shareSocket = cfg.scbLocalPort > 0 && cfg.scbLocalPort === cfg.bmcLocalPort;
     if (cfg.freeDrive && !shareSocket) throw new Error('自由驾驶要求共用 TRDP 本机接收端口');
     const bindSocket = (port) => new Promise((resolve, reject) => {
-      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: Boolean(cfg.reuseAddr || multicastGroup) });
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: Boolean(cfg.reuseAddr || useMulticast) });
       const onErr = (err) => { sock.off('listening', onReady); sock.close(); reject(err); };
       const onReady = () => {
         sock.off('error', onErr);
         try {
-          if (multicastGroup) {
-            if (cfg.multicastInterface) sock.addMembership(multicastGroup, cfg.multicastInterface);
-            else sock.addMembership(multicastGroup);
+          if (useMulticast) {
+            for (const group of rxMulticastGroups) {
+              if (cfg.multicastInterface) sock.addMembership(group, cfg.multicastInterface);
+              else sock.addMembership(group);
+            }
             if (cfg.multicastInterface) sock.setMulticastInterface(cfg.multicastInterface);
             sock.setMulticastTTL(cfg.multicastTtl);
             sock.setMulticastLoopback(Boolean(cfg.multicastLoopback));
@@ -265,6 +289,7 @@ export class ScbBmcBridge {
     this.config = {
       ...cfg,
       multicastGroup,
+      rxMulticastGroups,
       scbLocalPort: scbSocket.address().port,
       bmcLocalPort: bmcSocket.address().port,
     };
@@ -294,7 +319,9 @@ export class ScbBmcBridge {
     this.bmcTimer = setInterval(() => this.tickBmc(), cfg.bmcCycleMs);
     this.tickScb();
     this.tickBmc();
-    const mcastNote = multicastGroup ? `，组播 ${multicastGroup}${cfg.multicastInterface ? ` @ ${cfg.multicastInterface}` : ''}` : '';
+    const mcastNote = useMulticast
+      ? `，发送 ${txMulticast ? address : '单播'}，接收组播 ${rxMulticastGroups.length ? rxMulticastGroups.join('/') : '无'}${cfg.multicastInterface ? ` @ ${cfg.multicastInterface}` : ''}`
+      : '';
     this.onEvent('info', `SCB(${this.config.scbLocalPort}→${cfg.scbRemotePort}) / BMC(${this.config.bmcLocalPort}→${cfg.bmcRemotePort}) 双通道已启动（${cfg.framing}${mcastNote}）`);
     return this.snapshot();
   }
@@ -488,7 +515,7 @@ export class ScbBmcBridge {
   }
 
   accept(id,seq,life,source,datagram,output) {
-    const expected=this.config.sourceIp || (this.config.multicastGroup ? null : this.remoteAddress);
+    const expected=this.config.sourceIp || ((this.config.multicastGroup || this.config.rxMulticastGroups?.length || isMulticastIpv4(this.remoteAddress)) ? null : this.remoteAddress);
     const result=this.channels.accept(id,seq,life,source,expected);
     if(this.audit && datagram){
       let sample;
@@ -594,6 +621,7 @@ export class ScbBmcBridge {
       injection: this.injection ? { ...this.injection, feedback: this.feedback } : null,
       framing: this.config.framing,
       multicastGroup: this.config.multicastGroup,
+      rxMulticastGroups: this.config.rxMulticastGroups.slice(),
       multicastInterface: this.config.multicastInterface,
       connected: this.bmc.connected,
       receiving: this.isReady(),

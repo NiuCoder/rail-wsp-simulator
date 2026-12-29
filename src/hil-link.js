@@ -22,6 +22,14 @@ export function setupLink(send, toast) {
       <p class="hint">修改后自动保存在当前浏览器。修改连接参数后请断开并重新连接。</p>
       <div class="field"><label for="hil-source">VCU 来源 IPv4</label><input id="hil-source" value="10.1.1.1" placeholder="单播默认目标，组播锁定首个来源"></div>
       <div class="field"><label for="hil-if">组播网卡 IPv4</label><input id="hil-if" value="10.1.1.168" placeholder="留空使用系统默认"></div>
+      <div class="field"><label for="hil-rx-groups">接收组播 IPv4（留空兼容单组播）</label><input id="hil-rx-groups" value="239.255.0.214" placeholder="逗号分隔；留空则订阅发送组播"></div>
+      <div class="field"><label for="hil-rx-extra">附加接收组播</label><select id="hil-rx-extra">
+        <option value="auto" selected>按模式自动（状态；自由驾驶含牵引）</option>
+        <option value="status">仅状态（20810 / 20100 / 20601）</option>
+        <option value="all">状态 + 牵引（含 21001）</option>
+        <option value="none">仅订阅上方填写地址</option>
+      </select></div>
+      <p class="hint" id="hil-rx-preview"></p>
       <div class="grid2 form-two">
         <div class="field"><label for="hil-port">目标端口</label><input id="hil-port" type="number" required min="1" max="65535" value="17224"></div>
         <div class="field"><label for="hil-local">本机端口</label><input id="hil-local" type="number" required min="1" max="65535" value="17224"></div>
@@ -189,6 +197,47 @@ export function setupLink(send, toast) {
     connectionError = `请检查${event.target.labels?.[0]?.textContent || '通信参数'}：${event.target.validationMessage}`;
     showConnection();
   }, true);
+  const RX_STATUS_GROUPS = ['239.255.0.200', '239.255.0.201', '239.255.0.206'];
+  const RX_TRACTION_GROUP = '239.255.0.210';
+  function isMulticastIp(ip) {
+    const parts = ip.split('.');
+    if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p))) return false;
+    const nums = parts.map(Number);
+    return nums.every(n => n >= 0 && n <= 255) && nums[0] >= 224 && nums[0] <= 239;
+  }
+  function resolveRxGroups() {
+    const raw = el('rx-groups').value.trim();
+    if (!raw) return null;
+    const list = raw.split(/[\s,，]+/).filter(Boolean);
+    const seen = new Set(list);
+    const extra = el('rx-extra').value;
+    const freeDrive = el('cab').value === 'free';
+    if (extra === 'auto') {
+      for (const g of RX_STATUS_GROUPS) seen.add(g);
+      if (freeDrive) seen.add(RX_TRACTION_GROUP);
+    } else if (extra === 'status') {
+      for (const g of RX_STATUS_GROUPS) seen.add(g);
+    } else if (extra === 'all') {
+      for (const g of RX_STATUS_GROUPS) seen.add(g);
+      seen.add(RX_TRACTION_GROUP);
+    }
+    return [...seen];
+  }
+  function updateRxPreview() {
+    const target = el('host').value.trim();
+    const groups = resolveRxGroups();
+    el('rx-extra').parentElement.style.display = groups ? '' : 'none';
+    if (!groups) {
+      el('rx-preview').textContent = isMulticastIp(target)
+        ? `单组播兼容模式：发送与接收均为 ${target}`
+        : '单播模式（不加入组播）';
+      return;
+    }
+    const invalid = groups.filter(g => !isMulticastIp(g));
+    el('rx-preview').textContent = invalid.length
+      ? `无效组播地址：${invalid.join('、')}`
+      : `发送 → ${target || '未填'}:${el('port').value}；接收订阅 ← ${groups.join('、')}`;
+  }
   function toggle() {
     const pd = protocol.value === 'pd';
     for (const [block, enabled] of [[json,!pd],[el('config'),pd]]) {
@@ -200,8 +249,13 @@ export function setupLink(send, toast) {
     el('start').style.display = el('cab').value === 'free' ? '' : 'none';
     const note = document.querySelector('.protocol-note');
     if (note) note.style.display = pd ? 'none' : '';
+    updateRxPreview();
   }
   protocol.onchange = el('cab').onchange = toggle;
+  for (const id of ['host', 'port', 'rx-groups', 'rx-extra']) {
+    el(id).addEventListener('input', updateRxPreview);
+    el(id).addEventListener('change', updateRxPreview);
+  }
   toggle();
   form.onsubmit = async event => {
     event.preventDefault();
@@ -221,6 +275,17 @@ export function setupLink(send, toast) {
       framing:'trdp-pd', endian:el('endian').value, scbRemotePort:port,bmcRemotePort:port,
       scbLocalPort:local,bmcLocalPort:local,forceMode:el('force').value,unitN:+el('unit').value,
       cab:el('cab').value==='free' ? 0 : +el('cab').value, freeDrive:el('cab').value==='free'};
+    const rxGroups = resolveRxGroups();
+    if (rxGroups) {
+      const invalid = rxGroups.filter(g => !isMulticastIp(g));
+      if (invalid.length) {
+        connectionError = `接收组播地址无效：${invalid.join('、')}`;
+        el('advanced').open = true;
+        showConnection();
+        return toast(connectionError);
+      }
+      trdp.rxMulticastGroups = rxGroups;
+    }
     if (el('loop').value !== 'auto') trdp.multicastLoopback = el('loop').value === 'on';
     trdp.slipFeedback = el('slip').value;
     trdp.selfTestOK = el('test').value === '1';
@@ -247,6 +312,7 @@ export function setupLink(send, toast) {
       (f.mode === 'delay' ? ' ' + f.delayMs + ' ms' : '') + (f.holding ? '（已保持）' : '') +
       '，模型实际力 / 偏移 10 / 偏移 14（N） ' + f.feedback.join(' / ') : '无故障注入';
     const lines = ['TRDP PD  ' + b.host + '  ' + b.unitN + ' N/位  ' + (b.forceMode === 'ratio' ? '乘保留比例' : '直接执行'),
+      ...(b.rxMulticastGroups?.length ? ['接收组播  ' + b.rxMulticastGroups.join(' / ') + (b.multicastInterface ? ' @ ' + b.multicastInterface : '')] : []),
       '20810 ' + (b.scb.receiving ? '正常' : '未更新') + '    21301 ' + (b.bmc.receiving ? '正常' : '未更新'),
       b.freeDrive || b.cab ? (b.cab ? b.cab + ' 端驾驶' : '钥匙关闭') + '，外围已发 ' + b.inputTx + ' 帧' : '未模拟 RIOM / LCU / PCU'];
     lines.push('周期 ' + b.cycleMs + ' ms，超时 ' + b.watchdogMs + ' ms' +
