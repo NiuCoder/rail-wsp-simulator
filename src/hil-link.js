@@ -1,5 +1,8 @@
 import { setupScope } from './hil-scope.js';
 import { mountDesk } from './hil-desk.js';
+import defaultBaselineFrames from '../docs/minimal-baseline.json';
+
+const DEFAULT_BASELINE_NAME = 'minimal-baseline.json（内置默认）';
 
 // Shared by the local 2D and 3D workbenches. The online worker has no UDP access.
 export function setupLink(send, toast) {
@@ -43,7 +46,7 @@ export function setupLink(send, toast) {
       <div class="field"><label for="hil-force">21301 制动力口径</label><select id="hil-force" required>
       <option value="">请对照实板接口选择</option><option value="direct" selected>已减力，直接执行</option><option value="ratio">原始需求 × 保留比例</option></select></div>
       <div class="field"><label for="hil-unit">设定值每位</label><select id="hil-unit" required><option value="">请确认倍率</option><option value="100" selected>0.1 kN</option><option value="10">0.01 kN</option></select></div>
-      <div class="field"><label for="hil-cab">驾驶模式与外围输入</label><select id="hil-cab"><option value="free">自由驾驶 · 静止起步 / PCU 闭环</option><option value="0">预设初速 · 仅 SCB / BMC</option><option value="1">预设初速 · 五路 / 1 端</option><option value="2">预设初速 · 五路 / 2 端</option></select></div>
+      <div class="field"><label for="hil-cab">驾驶模式与外围输入</label><select id="hil-cab"><option value="free" selected>自由驾驶 · 静止起步 / PCU 闭环</option><option value="0">预设初速 · 仅 SCB / BMC</option><option value="1">预设初速 · 五路 / 1 端</option><option value="2">预设初速 · 五路 / 2 端</option></select></div>
       <div class="field"><label for="hil-preset">预设方向（正手柄按惰行处理）</label><select id="hil-preset"><option value="1">前向</option><option value="-1">后向</option></select></div>
       <div class="field"><label for="hil-polarity">SCB 测速极性</label><select id="hil-polarity"><option value="1">正常</option><option value="-1">反相</option></select></div>
       <p class="hint" id="hil-start">连接后初速和手柄归零。在驾驶手柄上方选钥匙和方向。收到 21001 与 21301 后开始，速度由你控制。</p>
@@ -129,19 +132,33 @@ export function setupLink(send, toast) {
   });
   const storageKey = 'rail-wsp-communication-v1';
   const savedControls = [protocol, ...json.querySelectorAll('input,select'), ...el('config').querySelectorAll('input:not([type=file]),select')];
-  let savedFrames = null;
-  let savedFrameName = '';
+  let savedFrames = defaultBaselineFrames;
+  let savedFrameName = DEFAULT_BASELINE_NAME;
+  let usingDefaultFrames = true;
+  let framesCleared = false;
   let frameSelection = 0;
   let pendingFile = Promise.resolve();
   let storageWarningShown = false;
   function fileStatus() {
-    el('file-status').textContent = savedFrames ? `已保存基准帧：${savedFrameName}` : '尚未导入基准帧';
-    el('file-clear').disabled = !savedFrames;
+    el('file-status').textContent = savedFrames
+      ? (usingDefaultFrames ? `已默认载入：${savedFrameName}（可重新选择 JSON 覆盖）` : `已保存基准帧：${savedFrameName}`)
+      : '尚未导入基准帧';
+    el('file-clear').textContent = !savedFrames
+      ? '载入内置默认基准帧'
+      : usingDefaultFrames
+        ? '清除默认基准帧'
+        : '恢复内置默认基准帧';
+    el('file-clear').disabled = false;
   }
   function saveSettings() {
     try {
       const values = Object.fromEntries(savedControls.map(control => [control.id, control.value]));
-      localStorage.setItem(storageKey, JSON.stringify({values, frames:savedFrames, frameName:savedFrameName}));
+      localStorage.setItem(storageKey, JSON.stringify({
+        values,
+        frames: usingDefaultFrames ? null : savedFrames,
+        frameName: usingDefaultFrames ? '' : savedFrameName,
+        framesCleared,
+      }));
     } catch {
       if (!storageWarningShown) { toast('无法保存通信配置，请检查浏览器存储权限'); storageWarningShown = true; }
     }
@@ -157,6 +174,13 @@ export function setupLink(send, toast) {
     if (saved?.frames && typeof saved.frames === 'object' && !Array.isArray(saved.frames)) {
       savedFrames = saved.frames;
       savedFrameName = typeof saved.frameName === 'string' ? saved.frameName : '已导入';
+      usingDefaultFrames = false;
+      framesCleared = false;
+    } else if (saved?.framesCleared === true) {
+      savedFrames = null;
+      savedFrameName = '';
+      usingDefaultFrames = false;
+      framesCleared = true;
     }
   } catch { toast('无法读取已保存的通信配置，请检查浏览器存储'); }
   fileStatus();
@@ -175,6 +199,8 @@ export function setupLink(send, toast) {
       if (selection !== frameSelection) return;
       savedFrames = frames;
       savedFrameName = file.name;
+      usingDefaultFrames = false;
+      framesCleared = false;
       fileStatus();
       saveSettings();
     } catch {
@@ -185,9 +211,18 @@ export function setupLink(send, toast) {
   });
   el('file-clear').addEventListener('click', () => {
     frameSelection++;
-    savedFrames = null;
-    savedFrameName = '';
     el('file').value = '';
+    if (!savedFrames || !usingDefaultFrames) {
+      savedFrames = defaultBaselineFrames;
+      savedFrameName = DEFAULT_BASELINE_NAME;
+      usingDefaultFrames = true;
+      framesCleared = false;
+    } else {
+      savedFrames = null;
+      savedFrameName = '';
+      usingDefaultFrames = false;
+      framesCleared = true;
+    }
     fileStatus();
     saveSettings();
   });
