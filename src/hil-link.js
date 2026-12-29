@@ -5,6 +5,7 @@ import { mountDesk } from './hil-desk.js';
 export function setupLink(send, toast) {
   const renderDesk = mountDesk(send);
   const form = document.querySelector('#udp-form');
+  form.insertAdjacentHTML('beforebegin', '<div id="hil-connection-result" role="status" aria-live="polite" style="margin:10px 0;padding:10px 12px;border:1px solid currentColor;border-radius:8px;overflow-wrap:anywhere">未连接</div>');
   const fields = form.querySelector('fieldset');
   const buttons = fields.lastElementChild;
   const json = document.createElement('div');
@@ -12,13 +13,15 @@ export function setupLink(send, toast) {
   fields.prepend(json);
   json.insertAdjacentHTML('beforebegin', `
     <div class="field"><label for="link-protocol">外部协议</label>
-    <select id="link-protocol"><option value="json">JSON UDP</option><option value="pd">TRDP PD · V2.0 HIL</option></select></div>`);
+    <select id="link-protocol"><option value="json">JSON UDP</option><option value="pd" selected>TRDP PD · V2.0 HIL</option></select></div>`);
   json.insertAdjacentHTML('afterend', `
     <div id="hil-config">
       <p class="hint">默认周期 30 ms，超时 90 ms。连接后立即发包，暂停积分仍发包。仅用于隔离台架。</p>
-      <div class="field"><label for="hil-host">板卡或组播地址</label><input id="hil-host" required value="127.0.0.1"></div>
-      <div class="field"><label for="hil-source">VCU 来源 IPv4</label><input id="hil-source" placeholder="单播默认目标，组播锁定首个来源"></div>
-      <div class="field"><label for="hil-if">组播网卡 IPv4</label><input id="hil-if" placeholder="留空使用系统默认"></div>
+      <div class="field"><label for="hil-host">板卡或组播地址</label><input id="hil-host" required value="239.255.0.239"></div>
+      <details id="hil-advanced" style="margin:12px 0"><summary style="cursor:pointer;font-weight:600">高级配置</summary>
+      <p class="hint">修改后自动保存在当前浏览器。修改连接参数后请断开并重新连接。</p>
+      <div class="field"><label for="hil-source">VCU 来源 IPv4</label><input id="hil-source" value="10.1.1.1" placeholder="单播默认目标，组播锁定首个来源"></div>
+      <div class="field"><label for="hil-if">组播网卡 IPv4</label><input id="hil-if" value="10.1.1.168" placeholder="留空使用系统默认"></div>
       <div class="grid2 form-two">
         <div class="field"><label for="hil-port">目标端口</label><input id="hil-port" type="number" required min="1" max="65535" value="17224"></div>
         <div class="field"><label for="hil-local">本机端口</label><input id="hil-local" type="number" required min="1" max="65535" value="17224"></div>
@@ -30,8 +33,8 @@ export function setupLink(send, toast) {
       <div class="field"><label for="hil-loop">组播回环</label><select id="hil-loop"><option value="auto">自动 · 仅本机回环网卡开启</option><option value="on">开启</option><option value="off">关闭</option></select></div>
       <div class="field"><label for="hil-endian">载荷字节序</label><select id="hil-endian"><option>BE</option><option>LE</option></select></div>
       <div class="field"><label for="hil-force">21301 制动力口径</label><select id="hil-force" required>
-      <option value="">请对照实板接口选择</option><option value="direct">已减力，直接执行</option><option value="ratio">原始需求 × 保留比例</option></select></div>
-      <div class="field"><label for="hil-unit">设定值每位</label><select id="hil-unit" required><option value="">请确认倍率</option><option value="100">0.1 kN</option><option value="10">0.01 kN</option></select></div>
+      <option value="">请对照实板接口选择</option><option value="direct" selected>已减力，直接执行</option><option value="ratio">原始需求 × 保留比例</option></select></div>
+      <div class="field"><label for="hil-unit">设定值每位</label><select id="hil-unit" required><option value="">请确认倍率</option><option value="100" selected>0.1 kN</option><option value="10">0.01 kN</option></select></div>
       <div class="field"><label for="hil-cab">驾驶模式与外围输入</label><select id="hil-cab"><option value="free">自由驾驶 · 静止起步 / PCU 闭环</option><option value="0">预设初速 · 仅 SCB / BMC</option><option value="1">预设初速 · 五路 / 1 端</option><option value="2">预设初速 · 五路 / 2 端</option></select></div>
       <div class="field"><label for="hil-preset">预设方向（正手柄按惰行处理）</label><select id="hil-preset"><option value="1">前向</option><option value="-1">后向</option></select></div>
       <div class="field"><label for="hil-polarity">SCB 测速极性</label><select id="hil-polarity"><option value="1">正常</option><option value="-1">反相</option></select></div>
@@ -40,7 +43,8 @@ export function setupLink(send, toast) {
       <div class="field"><label for="hil-test">BMC 自检成功位 9.0</label><select id="hil-test"><option value="0">未置位</option><option value="1">模拟四轴成功</option></select></div>
       <div class="field"><label for="hil-invalid">SCB 速度无效注入</label><select id="hil-invalid"><option value="0">全部有效</option><option value="1">第 1 轴</option><option value="2">第 2 轴</option><option value="3">第 3 轴</option><option value="4">第 4 轴</option></select></div>
       <div id="hil-extra"><p class="hint">新增 RIOM、双 LCU 和双 PCU。仅限机械制动，确认无同源设备。外部地址须导入台架基准帧。</p>
-      <div class="field"><label for="hil-file">基准帧 JSON</label><input id="hil-file" type="file" accept=".json"></div></div>
+      <div class="field"><label for="hil-file">基准帧 JSON</label><input id="hil-file" type="file" accept=".json"><p class="hint" id="hil-file-status">尚未导入基准帧</p><button type="button" id="hil-file-clear" class="btn button secondary">清除已保存基准帧</button></div></div>
+      </details>
     </div>`);
   form.insertAdjacentHTML('afterend','<div id="hil-monitor" class="hint" style="white-space:pre-line;overflow-wrap:anywhere;line-height:1.65;font-size:13px"></div>');
   const el = key => document.getElementById('hil-' + key);
@@ -77,6 +81,114 @@ export function setupLink(send, toast) {
   el('clear').onclick = () => send({type:'bmcFault',fault:null});
   const renderScope = setupScope(el('fault'),send);
   const protocol = document.getElementById('link-protocol');
+  const result = document.getElementById('hil-connection-result');
+  let pendingConnect = null;
+  let connectionError = '';
+  let lastLink = {online:false, software:true, bridge:{}};
+  function showConnection() {
+    const {online, software, bridge} = lastLink;
+    let label;
+    if (!online) label = '服务离线，通信状态未知';
+    else if (pendingConnect) label = '正在连接…';
+    else if (connectionError) label = '连接失败：' + connectionError;
+    else if (software) label = '当前为软件板卡';
+    else if (bridge.receiving) label = '通信正常，已收到有效板卡回包';
+    else if (bridge.connected) label = '已连接，等待板卡回包';
+    else label = '未连接';
+    if (result.textContent !== label) result.textContent = label;
+  }
+  function connectBoard(message) {
+    connectionError = '';
+    const requestId = `connect-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    pendingConnect = requestId;
+    showConnection();
+    if (!send({...message,requestId})) {
+      pendingConnect = null;
+      connectionError = '本机仿真服务未连接';
+      showConnection();
+    }
+  }
+  function handleConnectionMessage(message) {
+    if (!pendingConnect || message.requestId !== pendingConnect) return;
+    pendingConnect = null;
+    connectionError = message.type === 'error' ? message.message : '';
+    showConnection();
+  }
+  document.getElementById('disconnect').addEventListener('click', () => {
+    pendingConnect = null;
+    connectionError = '';
+    showConnection();
+  });
+  const storageKey = 'rail-wsp-communication-v1';
+  const savedControls = [protocol, ...json.querySelectorAll('input,select'), ...el('config').querySelectorAll('input:not([type=file]),select')];
+  let savedFrames = null;
+  let savedFrameName = '';
+  let frameSelection = 0;
+  let pendingFile = Promise.resolve();
+  let storageWarningShown = false;
+  function fileStatus() {
+    el('file-status').textContent = savedFrames ? `已保存基准帧：${savedFrameName}` : '尚未导入基准帧';
+    el('file-clear').disabled = !savedFrames;
+  }
+  function saveSettings() {
+    try {
+      const values = Object.fromEntries(savedControls.map(control => [control.id, control.value]));
+      localStorage.setItem(storageKey, JSON.stringify({values, frames:savedFrames, frameName:savedFrameName}));
+    } catch {
+      if (!storageWarningShown) { toast('无法保存通信配置，请检查浏览器存储权限'); storageWarningShown = true; }
+    }
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (saved?.values && typeof saved.values === 'object') {
+      for (const control of savedControls) {
+        const value = saved.values[control.id];
+        if (typeof value === 'string' && !(value === '' && (control.id === 'hil-force' || control.id === 'hil-unit')) && (control.tagName !== 'SELECT' || [...control.options].some(option => option.value === value))) control.value = value;
+      }
+    }
+    if (saved?.frames && typeof saved.frames === 'object' && !Array.isArray(saved.frames)) {
+      savedFrames = saved.frames;
+      savedFrameName = typeof saved.frameName === 'string' ? saved.frameName : '已导入';
+    }
+  } catch { toast('无法读取已保存的通信配置，请检查浏览器存储'); }
+  fileStatus();
+  for (const control of savedControls) {
+    control.addEventListener('input', saveSettings);
+    control.addEventListener('change', saveSettings);
+  }
+  el('file').addEventListener('change', () => {
+    const selection = ++frameSelection;
+    const file = el('file').files[0];
+    if (!file) return;
+    if (file.size > 8192) { el('file').value = ''; return toast('基准帧文件不能超过 8 KB'); }
+    pendingFile = (async () => { try {
+      const frames = JSON.parse(await file.text());
+      if (!frames || typeof frames !== 'object' || Array.isArray(frames)) throw new Error('invalid frames');
+      if (selection !== frameSelection) return;
+      savedFrames = frames;
+      savedFrameName = file.name;
+      fileStatus();
+      saveSettings();
+    } catch {
+      if (selection !== frameSelection) return;
+      el('file').value = '';
+      toast('无法读取基准帧 JSON，保留之前保存的基准帧');
+    } })();
+  });
+  el('file-clear').addEventListener('click', () => {
+    frameSelection++;
+    savedFrames = null;
+    savedFrameName = '';
+    el('file').value = '';
+    fileStatus();
+    saveSettings();
+  });
+  form.addEventListener('invalid', event => {
+    if (el('advanced').contains(event.target)) el('advanced').open = true;
+    pendingConnect = null;
+    connectionError = `请检查${event.target.labels?.[0]?.textContent || '通信参数'}：${event.target.validationMessage}`;
+    showConnection();
+  }, true);
   function toggle() {
     const pd = protocol.value === 'pd';
     for (const [block, enabled] of [[json,!pd],[el('config'),pd]]) {
@@ -96,12 +208,13 @@ export function setupLink(send, toast) {
     if (protocol.value === 'json') {
       const udp = Object.fromEntries(new FormData(form));
       for (const k of ['port','localPort','cycleMs','watchdogMs']) udp[k] = Number(udp[k]);
-      send({type:'connectUdp',udp});
+      connectBoard({type:'connectUdp',udp});
       return;
     }
+    await pendingFile;
     const port = +el('port').value, local = +el('local').value;
     const cycle = +el('cycle').value, timeout = +el('timeout').value;
-    if (timeout < 2 * cycle) return toast('超时须至少为两个周期');
+    if (timeout < 2 * cycle) { connectionError = '超时须至少为两个周期'; el('advanced').open = true; showConnection(); return toast(connectionError); }
     const trdp = {scbCycleMs:cycle,bmcCycleMs:cycle,scbTimeoutMs:timeout,bmcTimeoutMs:timeout,
       presetDirection:+el('preset').value,directionPolarity:+el('polarity').value,
       sourceIp:el('source').value.trim(),host:el('host').value.trim(), multicastInterface:el('if').value.trim() || null,
@@ -112,15 +225,13 @@ export function setupLink(send, toast) {
     trdp.slipFeedback = el('slip').value;
     trdp.selfTestOK = el('test').value === '1';
     trdp.invalidAxis = +el('invalid').value;
-    const file = el('file').files[0];
-    if ((trdp.cab || trdp.freeDrive) && file) {
-      if (file.size > 8192) return toast('基准帧文件不能超过 8 KB');
-      try { trdp.inputFrames = JSON.parse(await file.text()); }
-      catch { return toast('无法读取基准帧 JSON'); }
-    }
-    send({type:'connectScbBmc',trdp});
+    if ((trdp.cab || trdp.freeDrive) && savedFrames) trdp.inputFrames = savedFrames;
+    connectBoard({type:'connectScbBmc',trdp});
   };
-  return (b, software, state, online) => {
+  const render = (b, software, state, online) => {
+    if (!online) pendingConnect = null;
+    lastLink = {online, software, bridge:b};
+    showConnection();
     renderDesk(b,software,state,online);
     renderScope(b,software,online);
     const monitor = el('monitor');
@@ -166,4 +277,6 @@ export function setupLink(send, toast) {
     const text = lines.join('\n');
     if (monitor.textContent !== text) monitor.textContent = text;
   };
+  render.handleMessage = handleConnectionMessage;
+  return render;
 }

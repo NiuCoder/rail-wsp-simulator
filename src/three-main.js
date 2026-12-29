@@ -761,7 +761,7 @@ function render() {
     $('#param-' + input.dataset.param).textContent = String(value);
   });
 
-  $('#link-state').textContent = !online ? '服务离线' : sil ? '软件在环 · 无 UDP' : bridge.receiving ? '指令有效' : bridge.connected ? '等待回包' : '未连接';
+  $('#link-state').textContent = !online ? '服务离线' : sil ? '软件在环 · 无 UDP' : bridge.receiving ? '通信正常' : bridge.connected ? '已连接，等待板卡回包' : '未连接';
   $('#link-counts').textContent = (bridge.tx || 0) + ' / ' + (bridge.rx || 0);
   $('#link-invalid').textContent = (bridge.invalid || 0) + ' / ' + (bridge.stale || 0);
   $('#link-age').textContent = online && Number.isFinite(bridge.ageMs) ? fmt(bridge.ageMs, 0) + ' ms' : '—';
@@ -816,6 +816,7 @@ function connect() {
   socket.addEventListener('message', (event) => {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
+    renderLink?.handleMessage(message);
     if (message.type === 'error') { toast(message.message); return; }
     if (message.type !== 'state' || !message.snapshot) return;
     state = message;

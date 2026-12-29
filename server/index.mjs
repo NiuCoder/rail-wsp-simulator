@@ -305,13 +305,14 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
   wss.on('connection', socket => {
     socket.send(JSON.stringify(state()));
     socket.on('message', async raw => {
+      let message;
       try {
-        const message = JSON.parse(raw.toString());
+        message = JSON.parse(raw.toString());
         await command(message);
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(state()));
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({...state(), ...(typeof message.requestId === 'string' ? {requestId:message.requestId} : {})}));
       } catch (error) {
         event('error', error.message);
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'error', message: error.message }));
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'error', message: error.message, ...(typeof message?.requestId === 'string' ? {requestId:message.requestId} : {}) }));
       }
     });
     socket.on('error', error => event('warning', `浏览器连接异常：${error.message}`));
