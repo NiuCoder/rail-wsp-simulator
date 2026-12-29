@@ -88,6 +88,24 @@ export function crc32(buffer, start = 0, end = buffer.length) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+const SCB_CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = (i << 24) >>> 0;
+    for (let k = 0; k < 8; k++) c = (c & 0x80000000) ? (((c << 1) ^ 0x04c11db7) >>> 0) : ((c << 1) >>> 0);
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+// Verified against real VCU PUB_SCB (20810) captures:
+// CRC-32/MPEG-2 polynomial 0x04C11DB7, init 0x00000000, non-reflected, xorout 0.
+export function scbCrc32(buffer, start = 0, end = buffer.length) {
+  let c = 0;
+  for (let i = start; i < end; i++) c = (SCB_CRC32_TABLE[((c >>> 24) ^ buffer[i]) & 0xff] ^ ((c << 8) >>> 0)) >>> 0;
+  return c >>> 0;
+}
+
 export function isMulticastIpv4(address) {
   if (typeof address !== 'string') return false;
   const parts = address.trim().split('.');
@@ -228,7 +246,7 @@ export function encodeSubScb({
   buf[57] = u8(errFlag);
   buf[58] = u8(versionHigh);
   buf[59] = u8(versionLow);
-  writeU32(buf, 60, crc32(buf, 0, 60), endian);
+  writeU32(buf, 60, scbCrc32(buf, 0, 60), endian);
   return buf;
 }
 
@@ -237,7 +255,7 @@ export function decodeSubScb(buffer, { endian = 'BE', verifyCrc = true } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length < SUB_SCB_SIZE) throw new Error(`SUB_SCB 长度不足 ${SUB_SCB_SIZE} 字节`);
   if (buffer[0] !== SCB_HEADER_RX) throw new Error(`SUB_SCB 帧头错误：0x${buffer[0].toString(16)}`);
   const crc = readU32(buffer, 60, endian);
-  if (verifyCrc && crc !== crc32(buffer, 0, 60)) throw new Error('SUB_SCB CRC 校验失败');
+  if (verifyCrc && crc !== scbCrc32(buffer, 0, 60)) throw new Error('SUB_SCB CRC 校验失败');
   const flags = buffer[4];
   const axles = [];
   for (let i = 0; i < AXLE_COUNT; i++) {
@@ -301,7 +319,7 @@ export function encodePubScb({
   writeU16(buf, 13, Math.max(0, refSpeedKmh) * 100, endian);
   buf[15] = signalValid ? 0x55 : 0xaa;
   buf[16] = slipSlide ? 0x55 : 0xaa;
-  writeU32(buf, 17, crc32(buf, 0, 17), endian);
+  writeU32(buf, 17, scbCrc32(buf, 0, 17), endian);
   return buf;
 }
 
@@ -310,7 +328,7 @@ export function decodePubScb(buffer, { endian = 'BE', verifyCrc = true } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length < PUB_SCB_SIZE) throw new Error(`PUB_SCB 长度不足 ${PUB_SCB_SIZE} 字节`);
   if (buffer[0] !== SCB_HEADER_TX) throw new Error(`PUB_SCB 帧头错误：0x${buffer[0].toString(16)}`);
   const crc = readU32(buffer, 17, endian);
-  if (verifyCrc && crc !== crc32(buffer, 0, 17)) throw new Error('PUB_SCB CRC 校验失败');
+  if (verifyCrc && crc !== scbCrc32(buffer, 0, 17)) throw new Error('PUB_SCB CRC 校验失败');
   const vld = buffer[4];
   return {
     header: buffer[0],

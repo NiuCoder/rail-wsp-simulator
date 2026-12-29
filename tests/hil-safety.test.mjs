@@ -171,7 +171,7 @@ test('preset positive handle coasts and clears conflicting selector bits on both
     base[1][4]=base[2][4]=255;
     for (const direction of [-1,1,0]) {
       const f=encodeInputs(base,cab,100,1,'BE',false,null,direction);
-      assert.equal(f[0][1].readUInt16BE(cab===1?8:12),1000);
+      assert.equal(f[0][1].readUInt16BE(cab===1?8:14),1000);
       assert.equal(f[cab][1][5]&28,24);
       assert.equal(f[cab][1][4],direction===0?255:direction===1?243:245);
       assert.equal(f[3-cab][1][4],direction===0?254:240);

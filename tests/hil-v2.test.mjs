@@ -31,14 +31,14 @@ test('both cabs encode active-low brake, idle, traction, pulse level and life', 
       const read = 'readUInt16'+endian;
       for (const [id,b] of frames) {
         assert.equal(b.length,100);
-        assert.equal(b[read](id===10800?64:0),1234);
+        assert.equal(b[read](id===10800?66:0),1234);
       }
       const a=frames[cab][1], b=frames[3-cab][1];
       assert.equal(a[4]&1,1);assert.equal(b[4]&1,0);
       assert.equal(a[5]&28,bits);assert.equal(b[5]&28,16);
       assert.equal(a[6]&1,1);
-      assert.equal(frames[0][1][read](cab===1?8:12),pwm);
-      assert.equal(frames[0][1][read](cab===1?12:8),1000);
+      assert.equal(frames[0][1][read](cab===1?8:14),pwm);
+      assert.equal(frames[0][1][read](cab===1?14:8),1000);
     }
   }
 });

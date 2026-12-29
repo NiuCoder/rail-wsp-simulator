@@ -54,6 +54,11 @@ test('SUB_SCB and PUB_SCB binary codecs preserve 13-byte VSS slots, units, and C
   assert.ok(Math.abs(decPub.refSpeedKmh - 72.35) < 0.01);
   assert.equal(decPub.signalValid, true);
   assert.equal(decPub.slipSlide, true);
+
+  // Captured real VCU 20810 payload verifies MSB-first CRC-32 (init=0, poly=0x04C11DB7)
+  const realPub = decodePubScb(Buffer.from('74114e3b000000000000000000ffff00aafb8f45d8', 'hex'));
+  assert.equal(realPub.cyc, 0x4e3b);
+  assert.equal(realPub.sduId, 0x11);
 });
 
 test('PUB_BMC1 (0.1 kN) and SUB_BMC1..4 (0.01 kN) respect the 10x unit difference and usAx ratio', () => {

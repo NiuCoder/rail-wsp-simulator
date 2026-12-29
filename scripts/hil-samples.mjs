@@ -19,7 +19,7 @@ export function analyse(samples, endian='BE') {
     if (sources.has(id) && sources.get(id)!==ip) issues.add(id + ' 有多个源地址，请拆分抓包');
     sources.set(id,ip);
     counts[id]=(counts[id]||0)+1;
-    const life=payload[endian==='BE'?'readUInt16BE':'readUInt16LE'](id===10800?64:0);
+    const life=payload[endian==='BE'?'readUInt16BE':'readUInt16LE'](id===10800?66:0);
     const prev=latest.get(id);
     if (prev?.life===life) continue;
     latest.set(id,{payload,ms,life,alive:!!prev && ms>prev.ms && ms-prev.ms<=90});
@@ -30,7 +30,7 @@ export function analyse(samples, endian='BE') {
       const lcu = key => latest.get(key).payload;
       const keys=(lcu(10901)[4]&1) + 2*(lcu(10902)[4]&1);
       const normal=[10901,10902].every(k=>(lcu(k)[5]&20)===16 && (lcu(k)[6]&1));
-      const pwm=lcu(10800)[endian==='BE'?'readInt16BE':'readInt16LE'](keys===1?8:12);
+      const pwm=lcu(10800)[endian==='BE'?'readInt16BE':'readInt16LE'](keys===1?8:14);
       if (fresh(id) && normal && pwm>=500 && pwm<1100 && v.level===0 && [1,2].includes(keys) && keys===v.cabs && keys===v.keys &&
           v.levelValid && v.coast && !v.brake && !v.emergency && !(payload[2]&4)) {
         try {
