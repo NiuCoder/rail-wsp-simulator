@@ -31,14 +31,14 @@ test('both cabs encode active-low brake, idle, traction, pulse level and life', 
       const read = 'readUInt16'+endian;
       for (const [id,b] of frames) {
         assert.equal(b.length,100);
-        assert.equal(b[read](id===10800?66:0),1234);
+        assert.equal(b[read](id===10800?64:0),1234);
       }
       const a=frames[cab][1], b=frames[3-cab][1];
       assert.equal(a[4]&1,1);assert.equal(b[4]&1,0);
       assert.equal(a[5]&28,bits);assert.equal(b[5]&28,16);
       assert.equal(a[6]&1,1);
-      assert.equal(frames[0][1][read](cab===1?8:14),pwm);
-      assert.equal(frames[0][1][read](cab===1?14:8),1000);
+      assert.equal(frames[0][1][read](cab===1?8:12),pwm);
+      assert.equal(frames[0][1][read](cab===1?12:8),1000);
     }
   }
 });
@@ -66,6 +66,24 @@ test('21301 protection bits, same life and late sequence, rollover and clearing'
   bridge.applyPubBmc(encodePubBmc(),1);
   assert.deepEqual(bridge.snapshot().protection.map(x=>x.bits),[0,0x56]);
   assert.throws(()=>bridge.applyPubBmc(Buffer.alloc(52)),/51/);
+
+  // Official V0.2 34-byte PUB_BMC1 frame (offsets 15..33 are reserved)
+  const v02 = Buffer.alloc(34);
+  v02.writeUInt16BE(2, 0);
+  v02[2] = 0b01111101; // refSpeedValid + brakeCmd + Ax1..4 valid
+  v02.writeUInt16BE(4500, 3); // 45.00 km/h
+  v02.writeUInt16BE(150, 5);  // 15.0 kN
+  v02.writeUInt16BE(120, 7);  // 12.0 kN
+  v02.writeUInt16BE(100, 9);  // 10.0 kN
+  v02.writeUInt16BE(80, 11);  // 8.0 kN
+  v02[25] = 0xff; // reserved in 34B frame, must not trigger protection events
+  const decoded34 = decodePubBmc(v02, { endian: 'BE', forceMode: 'ratio', unitN: 100 });
+  assert.equal(decoded34.extended, false);
+  assert.deepEqual(decoded34.effectiveForcesN, [15000, 12000, 10000, 8000]);
+  assert.deepEqual(decoded34.usAx, [100, 100, 100, 100]);
+  bridge.applyPubBmc(v02, 2);
+  assert.deepEqual(bridge.snapshot().output.effectiveForcesN, [15000, 12000, 10000, 8000]);
+  assert.equal(bridge.snapshot().protection.length, 2);
 });
 
 test('BMC self-test and heavy-slip input can be isolated from simulation state', () => {

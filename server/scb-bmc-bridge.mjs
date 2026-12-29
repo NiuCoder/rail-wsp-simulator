@@ -8,6 +8,8 @@ import { performance } from 'node:perf_hooks';
 import {
   AXLE_COUNT,
   COM_IDS,
+  PUB_BMC_MIN_SIZE,
+  PUB_BMC_SIZE,
   TRDP_CYCLE_MS,
   TRDP_PORT,
   TRDP_TIMEOUT_MS,
@@ -76,10 +78,10 @@ export class ScbBmcBridge {
     this.audit = new HilAudit(clock);
     const {endian,unitN,forceMode,freeDrive,host,sourceIp,slipFeedback,slipDivisor,
       scbCycleMs,bmcCycleMs,bmcTimeoutMs,scbTimeoutMs,presetDirection,directionPolarity,
-      multicastLoopback,maxSameLifeFrames,rxMulticastGroups} = this.config;
+      multicastLoopback,maxSameLifeFrames,rxMulticastGroups,txMulticastGroups} = this.config;
     this.audit.config = {endian,unitN,forceMode,freeDrive,host,sourceIp,slipFeedback,slipDivisor,
       scbCycleMs,bmcCycleMs,bmcTimeoutMs,scbTimeoutMs,presetDirection,directionPolarity,
-      multicastLoopback,maxSameLifeFrames,rxMulticastGroups,
+      multicastLoopback,maxSameLifeFrames,rxMulticastGroups,txMulticastGroups,
       strictTiming:bmcTimeoutMs <= 90 && scbCycleMs <= 30 && bmcCycleMs <= 30};
     this.audit.mark('连接',true);
   }
@@ -132,6 +134,7 @@ export class ScbBmcBridge {
       framing: 'trdp-pd',
       multicastGroup: null,
       rxMulticastGroups: [],
+      txMulticastGroups: null,
       multicastInterface: null,
       multicastTtl: TRDP_TTL,
       multicastLoopback: false,
@@ -219,7 +222,23 @@ export class ScbBmcBridge {
     }
     const { address } = await lookup(cfg.host, { family: 4 });
     const inputs = prepareInputs(cfg, address);
-    const txMulticast = isMulticastIpv4(address);
+    const txMulticastGroups = (() => {
+      if (normalized.txMulticastGroups === undefined || normalized.txMulticastGroups === null) return null;
+      if (typeof normalized.txMulticastGroups !== 'object' || Array.isArray(normalized.txMulticastGroups)) {
+        throw new Error('发送组播映射表须为对象');
+      }
+      const map = {};
+      for (const [k, v] of Object.entries(normalized.txMulticastGroups)) {
+        const comId = Number(k);
+        if (!Number.isInteger(comId) || comId <= 0) throw new Error(`无效发送 ComID：${k}`);
+        if (typeof v !== 'string') throw new Error(`无效发送组播地址：${v}`);
+        const group = v.trim();
+        if (!isIPv4(group) || !isMulticastIpv4(group)) throw new Error(`无效发送组播地址：${group}`);
+        map[comId] = group;
+      }
+      return Object.keys(map).length ? map : null;
+    })();
+    const txMulticast = isMulticastIpv4(address) || Boolean(txMulticastGroups);
     const explicitGroup = cfg.multicastGroup ?? null;
     if (explicitGroup && !isMulticastIpv4(explicitGroup)) throw new Error(`无效组播地址：${explicitGroup}`);
     let rxMulticastGroups;
@@ -290,6 +309,7 @@ export class ScbBmcBridge {
       ...cfg,
       multicastGroup,
       rxMulticastGroups,
+      txMulticastGroups,
       scbLocalPort: scbSocket.address().port,
       bmcLocalPort: bmcSocket.address().port,
     };
@@ -319,8 +339,9 @@ export class ScbBmcBridge {
     this.bmcTimer = setInterval(() => this.tickBmc(), cfg.bmcCycleMs);
     this.tickScb();
     this.tickBmc();
+    const txNote = txMulticastGroups ? '按 ComID 分发' : (txMulticast ? address : '单播');
     const mcastNote = useMulticast
-      ? `，发送 ${txMulticast ? address : '单播'}，接收组播 ${rxMulticastGroups.length ? rxMulticastGroups.join('/') : '无'}${cfg.multicastInterface ? ` @ ${cfg.multicastInterface}` : ''}`
+      ? `，发送 ${txNote}，接收组播 ${rxMulticastGroups.length ? rxMulticastGroups.join('/') : '无'}${cfg.multicastInterface ? ` @ ${cfg.multicastInterface}` : ''}`
       : '';
     this.onEvent('info', `SCB(${this.config.scbLocalPort}→${cfg.scbRemotePort}) / BMC(${this.config.bmcLocalPort}→${cfg.bmcRemotePort}) 双通道已启动（${cfg.framing}${mcastNote}）`);
     return this.snapshot();
@@ -384,6 +405,10 @@ export class ScbBmcBridge {
     }
   }
 
+  txAddressFor(comId) {
+    return this.config.txMulticastGroups?.[comId] ?? this.remoteAddress;
+  }
+
   tickScb() {
     if (!this.scbSocket || !this.scb.connected) return;
     const snap = this.getSnapshot();
@@ -410,13 +435,13 @@ export class ScbBmcBridge {
       const pcu = this.currentPcu();
       for (const [id, data] of encodeInputs(this.inputs, this.config.cab, snap.config.handlePosition, this.scbLife, this.config.endian, snap.stopped, this.direction, this.config.presetDirection)) {
         if (this.direction !== null && id >= 11001) pcuFeedback(data,id-11001,pcu,snap,this.config.endian);
-        this.scbSocket.send(this.framePacket(id, data), this.config.scbRemotePort, this.remoteAddress, err => {
+        this.scbSocket.send(this.framePacket(id, data), this.config.scbRemotePort, this.txAddressFor(id), err => {
           if (err) this.fault(id + ' 发送失败 ' + err.message);
           else this.inputTx++;
         });
       }
     }
-    this.scbSocket.send(packet, this.config.scbRemotePort, this.remoteAddress, (err) => {
+    this.scbSocket.send(packet, this.config.scbRemotePort, this.txAddressFor(COM_IDS.SUB_SCB), (err) => {
       if (err) this.scb.lastError = err.message;
       else this.scb.tx += 1;
     });
@@ -461,7 +486,7 @@ export class ScbBmcBridge {
         const read = this.config.endian === 'BE' ? 'readUInt16BE' : 'readUInt16LE';
         this.feedback = [snap.axles[i].brakeForceN, payload[read](10)*10, payload[read](14)*10].map(Math.round);
       }
-      this.bmcSocket.send(packet, this.config.bmcRemotePort, this.remoteAddress, (err) => {
+      this.bmcSocket.send(packet, this.config.bmcRemotePort, this.txAddressFor(COM_IDS.SUB_BMC[i]), (err) => {
         if (err) this.bmc.lastError = err.message;
         else this.bmc.tx += 1;
       });
@@ -515,7 +540,7 @@ export class ScbBmcBridge {
   }
 
   accept(id,seq,life,source,datagram,output) {
-    const expected=this.config.sourceIp || ((this.config.multicastGroup || this.config.rxMulticastGroups?.length || isMulticastIpv4(this.remoteAddress)) ? null : this.remoteAddress);
+    const expected=this.config.sourceIp || ((this.config.multicastGroup || this.config.rxMulticastGroups?.length || this.config.txMulticastGroups || isMulticastIpv4(this.remoteAddress)) ? null : this.remoteAddress);
     const result=this.channels.accept(id,seq,life,source,expected);
     if(this.audit && datagram){
       let sample;
@@ -544,12 +569,12 @@ export class ScbBmcBridge {
   }
 
   applyPubBmc(payload, sequenceCounter = null,source,datagram) {
-    if (payload.length !== 51) throw new Error('21301 载荷长度应为 51 字节');
+    if (payload.length !== PUB_BMC_MIN_SIZE && payload.length !== PUB_BMC_SIZE) throw new Error('21301 载荷长度应为 34 或 51 字节');
     const decoded = decodePubBmc(payload, this.config);
     // After a host stall, a queued packet can run before the timer.
     this.checkWatchdog();
     if (!this.accept(COM_IDS.PUB_BMC1,sequenceCounter,decoded.lifeSignal,source,datagram,decoded)) return;
-    if (this.protection[0]?.bits !== (payload[25] & 127)) {
+    if (decoded.extended && this.protection[0]?.bits !== (payload[25] & 127)) {
       this.protection.unshift({ time: this.getSnapshot().time, life: decoded.lifeSignal, bits: payload[25] & 127 });
       this.protection.length = Math.min(this.protection.length, 20);
     }
@@ -622,6 +647,7 @@ export class ScbBmcBridge {
       framing: this.config.framing,
       multicastGroup: this.config.multicastGroup,
       rxMulticastGroups: this.config.rxMulticastGroups.slice(),
+      txMulticastGroups: this.config.txMulticastGroups ? { ...this.config.txMulticastGroups } : null,
       multicastInterface: this.config.multicastInterface,
       connected: this.bmc.connected,
       receiving: this.isReady(),

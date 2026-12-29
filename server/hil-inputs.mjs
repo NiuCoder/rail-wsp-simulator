@@ -22,10 +22,10 @@ export function encodeInputs(frames, cab, handle, life, endian, stopped = false,
   const pwm = Math.round(10 + Math.abs(effectiveHandle) * 0.8) * 100;
   return frames.map((base, i) => {
     const data = Buffer.from(base);
-    data[u16](life, i === 0 ? 66 : 0);
+    data[u16](life, i === 0 ? 64 : 0);
     if (!i) {
       data[u16](cab === 1 ? pwm : 1000, 8);
-      data[u16](cab === 2 ? pwm : 1000, 14);
+      data[u16](cab === 2 ? pwm : 1000, 12);
     } else if (i <= 2) {
       const active = cab === i;
       data[4] = (data[4] & ~1) | Number(active);

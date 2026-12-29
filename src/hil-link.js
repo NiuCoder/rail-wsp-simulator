@@ -3,6 +3,18 @@ import { mountDesk } from './hil-desk.js';
 import defaultBaselineFrames from '../docs/minimal-baseline.json';
 
 const DEFAULT_BASELINE_NAME = 'minimal-baseline.json（内置默认）';
+const TX_GROUP_TABLE = {
+  10800: '239.255.0.107',
+  10901: '239.255.0.108',
+  10902: '239.255.0.109',
+  11001: '239.255.0.110',
+  11002: '239.255.0.111',
+  10810: '239.255.0.230',
+  11301: '239.255.0.114',
+  11302: '239.255.0.115',
+  11303: '239.255.0.116',
+  11304: '239.255.0.117',
+};
 
 // Shared by the local 2D and 3D workbenches. The online worker has no UDP access.
 export function setupLink(send, toast) {
@@ -20,7 +32,11 @@ export function setupLink(send, toast) {
   json.insertAdjacentHTML('afterend', `
     <div id="hil-config">
       <p class="hint">默认周期 30 ms，超时 90 ms。连接后立即发包，暂停积分仍发包。仅用于隔离台架。</p>
-      <div class="field"><label for="hil-host">板卡或组播地址</label><input id="hil-host" required value="239.255.0.239"></div>
+      <div class="field"><label for="hil-tx-mode">发送组播路由</label><select id="hil-tx-mode">
+        <option value="table" selected>智能列车 2.0 地址表（按 ComID 分发）</option>
+        <option value="single">单地址发送（发往下方板卡或组播地址）</option>
+      </select></div>
+      <div class="field"><label for="hil-host">板卡或组播地址</label><input id="hil-host" required value="239.255.0.230"></div>
       <details id="hil-advanced" style="margin:12px 0"><summary style="cursor:pointer;font-weight:600">高级配置</summary>
       <p class="hint">修改后自动保存在当前浏览器。修改连接参数后请断开并重新连接。</p>
       <div class="field"><label for="hil-source">VCU 来源 IPv4</label><input id="hil-source" value="10.1.1.1" placeholder="单播默认目标，组播锁定首个来源"></div>
@@ -51,7 +67,7 @@ export function setupLink(send, toast) {
       <div class="field"><label for="hil-polarity">SCB 测速极性</label><select id="hil-polarity"><option value="1">正常</option><option value="-1">反相</option></select></div>
       <p class="hint" id="hil-start">连接后初速和手柄归零。在驾驶手柄上方选钥匙和方向。收到 21001 与 21301 后开始，速度由你控制。</p>
       <div class="field"><label for="hil-slip">BMC 重度滑行位 8.1</label><select id="hil-slip"><option value="off">不注入，固定为 0</option><option value="locked">仅抱死时置位（近似）</option><option value="legacy">滑行或抱死（旧模型）</option></select></div>
-      <div class="field"><label for="hil-test">BMC 自检成功位 9.0</label><select id="hil-test"><option value="0">未置位</option><option value="1">模拟四轴成功</option></select></div>
+      <div class="field"><label for="hil-test">BMC 自检成功位 9.0</label><select id="hil-test"><option value="0">未置位</option><option value="1" selected>模拟四轴成功</option></select></div>
       <div class="field"><label for="hil-invalid">SCB 速度无效注入</label><select id="hil-invalid"><option value="0">全部有效</option><option value="1">第 1 轴</option><option value="2">第 2 轴</option><option value="3">第 3 轴</option><option value="4">第 4 轴</option></select></div>
       <div id="hil-extra"><p class="hint">新增 RIOM、双 LCU 和双 PCU。仅限机械制动，确认无同源设备。外部地址须导入台架基准帧。</p>
       <div class="field"><label for="hil-file">基准帧 JSON</label><input id="hil-file" type="file" accept=".json"><p class="hint" id="hil-file-status">尚未导入基准帧</p><button type="button" id="hil-file-clear" class="btn button secondary">清除已保存基准帧</button></div></div>
@@ -259,19 +275,23 @@ export function setupLink(send, toast) {
     return [...seen];
   }
   function updateRxPreview() {
-    const target = el('host').value.trim();
+    const byTable = el('tx-mode').value === 'table';
+    el('host').parentElement.style.display = byTable ? 'none' : '';
+    const target = byTable ? '按 ComID 分发（10810→.230，11301-4→.114-.117，五路→.107-.111）' : (el('host').value.trim() || '未填');
     const groups = resolveRxGroups();
     el('rx-extra').parentElement.style.display = groups ? '' : 'none';
     if (!groups) {
-      el('rx-preview').textContent = isMulticastIp(target)
-        ? `单组播兼容模式：发送与接收均为 ${target}`
-        : '单播模式（不加入组播）';
+      el('rx-preview').textContent = byTable
+        ? `发送 → ${target}；未配置接收组播`
+        : isMulticastIp(el('host').value.trim())
+          ? `单组播兼容模式：发送与接收均为 ${el('host').value.trim()}`
+          : '单播模式（不加入组播）';
       return;
     }
     const invalid = groups.filter(g => !isMulticastIp(g));
     el('rx-preview').textContent = invalid.length
       ? `无效组播地址：${invalid.join('、')}`
-      : `发送 → ${target || '未填'}:${el('port').value}；接收订阅 ← ${groups.join('、')}`;
+      : `发送 → ${byTable ? target : `${target}:${el('port').value}`}；接收订阅 ← ${groups.join('、')}`;
   }
   function toggle() {
     const pd = protocol.value === 'pd';
@@ -287,7 +307,7 @@ export function setupLink(send, toast) {
     updateRxPreview();
   }
   protocol.onchange = el('cab').onchange = toggle;
-  for (const id of ['host', 'port', 'rx-groups', 'rx-extra']) {
+  for (const id of ['tx-mode', 'host', 'port', 'rx-groups', 'rx-extra']) {
     el(id).addEventListener('input', updateRxPreview);
     el(id).addEventListener('change', updateRxPreview);
   }
@@ -304,12 +324,14 @@ export function setupLink(send, toast) {
     const port = +el('port').value, local = +el('local').value;
     const cycle = +el('cycle').value, timeout = +el('timeout').value;
     if (timeout < 2 * cycle) { connectionError = '超时须至少为两个周期'; el('advanced').open = true; showConnection(); return toast(connectionError); }
+    const byTable = el('tx-mode').value === 'table';
     const trdp = {scbCycleMs:cycle,bmcCycleMs:cycle,scbTimeoutMs:timeout,bmcTimeoutMs:timeout,
       presetDirection:+el('preset').value,directionPolarity:+el('polarity').value,
-      sourceIp:el('source').value.trim(),host:el('host').value.trim(), multicastInterface:el('if').value.trim() || null,
+      sourceIp:el('source').value.trim(),host:byTable ? TX_GROUP_TABLE[10810] : el('host').value.trim(), multicastInterface:el('if').value.trim() || null,
       framing:'trdp-pd', endian:el('endian').value, scbRemotePort:port,bmcRemotePort:port,
       scbLocalPort:local,bmcLocalPort:local,forceMode:el('force').value,unitN:+el('unit').value,
       cab:el('cab').value==='free' ? 0 : +el('cab').value, freeDrive:el('cab').value==='free'};
+    if (byTable) trdp.txMulticastGroups = TX_GROUP_TABLE;
     const rxGroups = resolveRxGroups();
     if (rxGroups) {
       const invalid = rxGroups.filter(g => !isMulticastIp(g));
@@ -346,7 +368,7 @@ export function setupLink(send, toast) {
     el('status').textContent = f ? f.axis + ' 轴 ' + label[f.mode] +
       (f.mode === 'delay' ? ' ' + f.delayMs + ' ms' : '') + (f.holding ? '（已保持）' : '') +
       '，模型实际力 / 偏移 10 / 偏移 14（N） ' + f.feedback.join(' / ') : '无故障注入';
-    const lines = ['TRDP PD  ' + b.host + '  ' + b.unitN + ' N/位  ' + (b.forceMode === 'ratio' ? '乘保留比例' : '直接执行'),
+    const lines = ['TRDP PD  ' + (b.txMulticastGroups ? '按 ComID 独立组播发送' : b.host) + '  ' + b.unitN + ' N/位  ' + (b.forceMode === 'ratio' ? '乘保留比例' : '直接执行'),
       ...(b.rxMulticastGroups?.length ? ['接收组播  ' + b.rxMulticastGroups.join(' / ') + (b.multicastInterface ? ' @ ' + b.multicastInterface : '')] : []),
       '20810 ' + (b.scb.receiving ? '正常' : '未更新') + '    21301 ' + (b.bmc.receiving ? '正常' : '未更新'),
       b.freeDrive || b.cab ? (b.cab ? b.cab + ' 端驾驶' : '钥匙关闭') + '，外围已发 ' + b.inputTx + ' 帧' : '未模拟 RIOM / LCU / PCU'];

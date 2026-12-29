@@ -23,6 +23,7 @@ function sockets(t) {
   t.mock.method(dgram,'createSocket',()=>{
     const socket = Object.assign(new EventEmitter(), {
       memberships: [],
+      sent: [],
       multicastIf: null,
       ttl: null,
       bind() { this.emit('listening'); }, address:()=>({port:17224}),
@@ -30,7 +31,8 @@ function sockets(t) {
       setMulticastInterface(iface){ this.multicastIf = iface; },
       setMulticastTTL(ttl){ this.ttl = ttl; },
       setMulticastLoopback(value){ this.loopback=value; },
-      send(buf,port,ip,done){ done?.(); }, close(done){ done?.(); },
+      send(buf,port,ip,done){ this.sent.push({comId: buf.length>=12 ? buf.readUInt32BE(8) : null, port, ip}); done?.(); },
+      close(done){ done?.(); },
     });
     list.push(socket);
     return socket;
@@ -169,7 +171,7 @@ test('preset positive handle coasts and clears conflicting selector bits on both
     base[1][4]=base[2][4]=255;
     for (const direction of [-1,1,0]) {
       const f=encodeInputs(base,cab,100,1,'BE',false,null,direction);
-      assert.equal(f[0][1].readUInt16BE(cab===1?8:14),1000);
+      assert.equal(f[0][1].readUInt16BE(cab===1?8:12),1000);
       assert.equal(f[cab][1][5]&28,24);
       assert.equal(f[cab][1][4],direction===0?255:direction===1?243:245);
       assert.equal(f[3-cab][1][4],direction===0?254:240);
@@ -326,6 +328,28 @@ test('separate rxMulticastGroups subscribes independently from tx host while pre
   assert.ok(b.brakeReady());
   b.receiveShared(bmc(2),'10.1.1.2');
   assert.equal(b.channels.stats[21301].foreign,1);
+
+  // Per-ComID txMulticastGroups routes every outbound ComID to its assigned multicast IP
+  const txMap = {
+    10800: '239.255.0.107', 10901: '239.255.0.108', 10902: '239.255.0.109',
+    11001: '239.255.0.110', 11002: '239.255.0.111', 10810: '239.255.0.230',
+    11301: '239.255.0.114', 11302: '239.255.0.115', 11303: '239.255.0.116', 11304: '239.255.0.117',
+  };
+  const frames = Object.fromEntries([10800,10901,10902,11001,11002].map(id => [id, '00'.repeat(100)]));
+  await b.connect({
+    ...shared,
+    host: '239.255.0.230',
+    sourceIp: '10.1.1.1',
+    multicastInterface: '10.1.1.168',
+    freeDrive: true,
+    inputFrames: frames,
+    txMulticastGroups: txMap,
+    rxMulticastGroups: ['239.255.0.214', '239.255.0.210'],
+  });
+  const routed = Object.fromEntries(list.at(-1).sent.map(x => [x.comId, x.ip]));
+  assert.deepEqual(routed, txMap);
+  assert.deepEqual(b.snapshot().txMulticastGroups, txMap);
+  await assert.rejects(b.connect({...shared, host:'239.255.0.230', txMulticastGroups:{10810:'10.1.1.1'}}), /无效发送组播/);
 
   // Invalid rxMulticastGroups inputs are rejected
   await assert.rejects(b.connect({...shared,host:'239.255.0.239',rxMulticastGroups:'239.255.0.214'}),/数组/);

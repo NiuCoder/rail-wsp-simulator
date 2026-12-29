@@ -30,9 +30,32 @@ export const COM_IDS = Object.freeze({
   SUB_BMC: Object.freeze([11301, 11302, 11303, 11304]),
 });
 
+// Per-ComID multicast table from 智能列车2.0项目一体化控制平台通信地址分配表-20250710.xlsx
+export const TRDP_TX_GROUPS = Object.freeze({
+  10800: '239.255.0.107',
+  10901: '239.255.0.108',
+  10902: '239.255.0.109',
+  11001: '239.255.0.110',
+  11002: '239.255.0.111',
+  10810: '239.255.0.230',
+  11301: '239.255.0.114',
+  11302: '239.255.0.115',
+  11303: '239.255.0.116',
+  11304: '239.255.0.117',
+});
+
+export const TRDP_RX_GROUPS = Object.freeze({
+  20810: '239.255.0.200',
+  20100: '239.255.0.201',
+  20601: '239.255.0.206',
+  21001: '239.255.0.210',
+  21301: '239.255.0.214',
+});
+
 export const SUB_SCB_SIZE = 64;
 export const PUB_SCB_SIZE = 21;
-export const PUB_BMC_SIZE = 51;
+export const PUB_BMC_MIN_SIZE = 34; // Official V0.2 (20250703) BCUAPP->BMC length
+export const PUB_BMC_SIZE = 51;     // Extended WSP telemetry length
 export const SUB_BMC_SIZE = 98;
 
 export const SCB_HEADER_RX = 0x84;
@@ -379,21 +402,25 @@ export function decodeVcuStatus(buffer, { endian = 'BE' } = {}) {
 
 export function decodePubBmc(buffer, { endian = 'BE', forceMode = 'ratio', unitN = BMC_SETVAL_UNIT_N, slipDivisor = 100 } = {}) {
   checkEndian(endian);
-  if (!Buffer.isBuffer(buffer) || buffer.length < PUB_BMC_SIZE) throw new Error(`PUB_BMC1 长度不足 ${PUB_BMC_SIZE} 字节`);
+  if (!Buffer.isBuffer(buffer) || buffer.length < PUB_BMC_MIN_SIZE) throw new Error(`PUB_BMC1 长度不足 ${PUB_BMC_MIN_SIZE} 字节`);
+  const extended = buffer.length >= PUB_BMC_SIZE;
   const b2 = buffer[2];
-  const b15 = buffer[15];
-  const b16 = buffer[16];
-  const b50 = buffer[50];
+  const b15 = extended ? buffer[15] : 0;
+  const b16 = extended ? buffer[16] : 0;
+  const b25 = extended ? buffer[25] : 0;
+  const b50 = extended ? buffer[50] : 0;
   const brakeCmd = Boolean(b2 & (1 << 2));
   const setValValid = [0, 1, 2, 3].map(i => Boolean(b2 & (1 << (3 + i))));
   const setValRaw = [0, 1, 2, 3].map(i => readU16(buffer, 5 + i * 2, endian));
   const setValN = setValRaw.map(raw => raw * unitN);
-  const usAx = [0, 1, 2, 3].map(i => {
-    const ratio = readU16(buffer, 17 + i * 2, endian);
-    if (forceMode === 'ratio' && ratio > 100) throw new Error(`PUB_BMC1 轴 ${i + 1} 输出比例 usAx=${ratio} 超出 0–100`);
-    return ratio;
-  });
-  const effectiveForcesN = setValN.map((n,i) => brakeCmd && setValValid[i] ? n * (forceMode === 'ratio' ? usAx[i] / 100 : 1) : 0);
+  const usAx = extended
+    ? [0, 1, 2, 3].map(i => {
+      const ratio = readU16(buffer, 17 + i * 2, endian);
+      if (forceMode === 'ratio' && ratio > 100) throw new Error(`PUB_BMC1 轴 ${i + 1} 输出比例 usAx=${ratio} 超出 0–100`);
+      return ratio;
+    })
+    : [100, 100, 100, 100];
+  const effectiveForcesN = setValN.map((n, i) => brakeCmd && setValValid[i] ? n * (extended && forceMode === 'ratio' ? usAx[i] / 100 : 1) : 0);
   return {
     lifeSignal: readU16(buffer, 0, endian),
     refSpeedValid: Boolean(b2 & (1 << 0)),
@@ -402,18 +429,19 @@ export function decodePubBmc(buffer, { endian = 'BE', forceMode = 'ratio', unitN
     refSpeedKmh: readU16(buffer, 3, endian) / 100,
     setValRaw,
     setValN,
+    extended,
     slipFlag: [0, 1, 2, 3].map(i => Boolean(b15 & (1 << i))),
     slipRecover: [0, 1, 2, 3].map(i => Boolean(b15 & (1 << (4 + i)))),
     heavySlip: [0, 1, 2, 3].map(i => Boolean(b16 & (1 << i))),
-    speedValid: [0, 1, 2, 3].map(i => Boolean(b16 & (1 << (4 + i)))),
+    speedValid: extended ? [0, 1, 2, 3].map(i => Boolean(b16 & (1 << (4 + i)))) : [true, true, true, true],
     usAx,
-    allAxleSlip: Boolean(buffer[25] & 1),
-    forceAx2Release: Boolean(buffer[25] & 2),
-    reliefCut: [0,1,2,3].map(i => Boolean(buffer[25] & (4 << i))),
-    wspActive: Boolean(buffer[25] & 64),
-    slipRatePct: [0, 1, 2, 3].map(i => readU16(buffer, 26 + i * 2, endian) / slipDivisor),
-    instDecel: [0, 1, 2, 3].map(i => readU16(buffer, 34 + i * 2, endian)),
-    smoothDecel: [0, 1, 2, 3].map(i => readU16(buffer, 42 + i * 2, endian)),
+    allAxleSlip: Boolean(b25 & 1),
+    forceAx2Release: Boolean(b25 & 2),
+    reliefCut: [0, 1, 2, 3].map(i => Boolean(b25 & (4 << i))),
+    wspActive: Boolean(b25 & 64),
+    slipRatePct: extended ? [0, 1, 2, 3].map(i => readU16(buffer, 26 + i * 2, endian) / slipDivisor) : [0, 0, 0, 0],
+    instDecel: extended ? [0, 1, 2, 3].map(i => readU16(buffer, 34 + i * 2, endian)) : [0, 0, 0, 0],
+    smoothDecel: extended ? [0, 1, 2, 3].map(i => readU16(buffer, 42 + i * 2, endian)) : [0, 0, 0, 0],
     decInstSlip: [0, 1, 2, 3].map(i => Boolean(b50 & (1 << i))),
     decSmSlip: [0, 1, 2, 3].map(i => Boolean(b50 & (1 << (4 + i)))),
     effectiveForcesN,
@@ -430,6 +458,7 @@ export function encodeSubBmc({
   zeroSpdFbk = false,
   operatFailure = false,
   brakeApplied = false,
+  parkBrkReleased = true,
   sliding = false,
   brakeIsolated = false,
   brakeNotReleased = false,
@@ -453,6 +482,7 @@ export function encodeSubBmc({
   if (brakeApplied) b7 |= (1 << 3);
   buf[7] = b7;
   let b8 = 0;
+  if (parkBrkReleased) b8 |= (1 << 0);
   if (sliding) b8 |= (1 << 1);
   if (brakeIsolated) b8 |= (1 << 2);
   if (brakeNotReleased) b8 |= (1 << 3);
