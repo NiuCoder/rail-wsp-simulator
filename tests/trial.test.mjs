@@ -16,7 +16,7 @@ const lock = { ...slide, state: 'locked', slip: 1 };
 test('all presets have distinct guidance and use the configured limits', () => {
   const config = { ...DEFAULT_CONFIG, lowAdhesionStart: 3, patchEnd: 200, zones: [{}], axleMu: [0.1, null, null, null] };
   const guides = SCENARIOS.map(item => guide({ ...config, scenario: item.id }));
-  assert.equal(new Set(guides.map(g => g.purpose)).size, 6);
+  assert.equal(new Set(guides.map(g => g.purpose)).size, SCENARIOS.length);
   assert.ok(guides.every(g => g.expected.includes('1 个污染区、1 个轴限值')));
   assert.match(guide(config).expected, /3–10 s/);
   assert.match(guide({ ...config, scenario: 'patch' }).expected, /60–200 m/);

@@ -1,5 +1,7 @@
 import { createV2Board } from '../src/v2-board.mjs';
 import http from 'node:http';
+import { Worker } from 'node:worker_threads';
+import { HilAudit } from './hil-audit.mjs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,8 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
-export function createSimulationServer({ simulation = new Simulation(), staticDir = path.join(root, 'dist'),
-  tickMs = 5, broadcastMs = 50, maxCatchupMs = 100 } = {}) {
+export function createEngine({ simulation = new Simulation(), tickMs = 5, maxCatchupMs = 100, publishAudit } = {}) {
   let running = false;
   let lastTick = performance.now();
   let accumulator = 0;
@@ -130,42 +131,6 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
     }
   }
 
-  const server = http.createServer(async (request, response) => {
-    if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405); response.end(); return; }
-    let pathname;
-    try { pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname); }
-    catch { response.writeHead(400); response.end('Invalid path'); return; }
-    if (pathname==='/api/hil/frames' || pathname==='/api/hil/samples') {
-      if (!lastAudit) { response.writeHead(404); response.end(); return; }
-      if (pathname.endsWith('frames')) return lastAudit.export(response);
-      const params=new URL(request.url,'http://localhost').searchParams;
-      const sameSession = params.has('sessionId') ? params.get('sessionId') === lastAudit.sessionId
-        : Number(params.get('start')) === lastAudit.start;
-      const cursor=sameSession ? Number(params.get('after')) : 0;
-      response.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
-      response.end(JSON.stringify(lastAudit.samples(cursor)));
-      return;
-    }
-    if (pathname === '/api/state') {
-      response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      response.end(JSON.stringify(state()));
-      return;
-    }
-    const base = path.resolve(staticDir);
-    let filename = path.resolve(base, `.${pathname === '/' ? '/index.html' : pathname}`);
-    if (filename !== base && !filename.startsWith(`${base}${path.sep}`)) { response.writeHead(403); response.end('Forbidden'); return; }
-    try {
-      if (!path.extname(filename)) filename = path.join(base, 'index.html');
-      const body = await readFile(filename);
-      response.writeHead(200, { 'content-type': contentTypes[path.extname(filename)] ?? 'application/octet-stream' });
-      response.end(request.method === 'HEAD' ? undefined : body);
-    } catch {
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      response.end('前端文件尚未构建，请执行 npm run build，或使用 npm run dev。');
-    }
-  });
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
-
   async function executeCommand(message) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error('命令必须为 JSON 对象');
     switch (message.type) {
@@ -258,7 +223,7 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
         await disconnectController('重新连接 TRDP');
         activeProtocol = 'trdp-scb-bmc';
         await scbBmcBridge.connect(message.trdp ?? {}, {
-          auditClock: () => ({time:simulation.time,running}),
+          auditClock: () => ({time:simulation.time,running}), publishAudit,
           onReady: () => simulation.reset({...simulation.config,initialSpeedKmh:0,handlePosition:0}),
         });
         if (!driving()) {
@@ -302,22 +267,6 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
     return result;
   }
 
-  wss.on('connection', socket => {
-    socket.send(JSON.stringify(state()));
-    socket.on('message', async raw => {
-      let message;
-      try {
-        message = JSON.parse(raw.toString());
-        await command(message);
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({...state(), ...(typeof message.requestId === 'string' ? {requestId:message.requestId} : {})}));
-      } catch (error) {
-        event('error', error.message);
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'error', message: error.message, ...(typeof message?.requestId === 'string' ? {requestId:message.requestId} : {}) }));
-      }
-    });
-    socket.on('error', error => event('warning', `浏览器连接异常：${error.message}`));
-  });
-
   const loop = setInterval(() => {
     const now = performance.now();
     const elapsedMs = now - lastTick;
@@ -351,13 +300,138 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
       if (!driving() && simulation.snapshot().stopped && (hil() || config.handlePosition <= 0)) { pause(); event('info', '车辆已停止'); }
     } catch (error) { pause(`仿真计算失败：${error.message}`); }
   }, tickMs);
-  const broadcast = setInterval(() => {
-    if (!wss.clients.size) return;
-    const payload = JSON.stringify(state());
+  event('info', '车辆模型就绪；软件板卡将在服务监听后启动');
+  return {
+    bridge, simulation, state, command, event, audit: () => lastAudit,
+    async close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(loop);
+      await commandQueue;
+      pause();
+      await disconnectController();
+    },
+  };
+}
+
+// Keep HTTP, WebSocket fan-out and the 60k-frame history off the control thread.
+function workerEngine(options) {
+  const worker = new Worker(new URL('./engine-worker.mjs', import.meta.url), { workerData: options });
+  const pending = new Map();
+  let serial = 0, audit, failure;
+  function call(type, data) {
+    if (failure) return Promise.reject(failure);
+    const id = ++serial;
+    return new Promise((resolve, reject) => {
+      worker.postMessage({id, type, data});
+      pending.set(id, {resolve, reject});
+    });
+  }
+  worker.on('message', ({id, value, error, session, row, end}) => {
+    if (session) audit = Object.assign(new HilAudit(), session);
+    if (row) return audit.append(row);
+    if (end) return Object.assign(audit, end);
+    const request = pending.get(id);
+    pending.delete(id);
+    if (error) request.reject(new Error(error));
+    else request.resolve(value);
+  });
+  function stopped(error) {
+    failure = error;
+    for (const request of pending.values()) request.reject(error);
+    pending.clear();
+  }
+  worker.on('error', stopped);
+  worker.on('exit', code => stopped(new Error('控制线程已退出 ' + code)));
+  return {
+    state: () => call('state'), command: data => call('command', data),
+    event: (...args) => { if (!failure) worker.postMessage({type:'event', data:args}); },
+    audit: () => audit,
+    async close() {
+      try { if (!failure) await call('close'); }
+      finally { await worker.terminate(); }
+    },
+  };
+}
+
+export function createSimulationServer({ staticDir = path.join(root, 'dist'), broadcastMs = 50,
+  isolated = false, ...options } = {}) {
+  const engine = isolated ? workerEngine(options) : createEngine(options);
+  const { state, command, event, bridge, simulation } = engine;
+  let closed = false;
+  const server = http.createServer(async (request, response) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405); response.end(); return; }
+    let pathname;
+    try { pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname); }
+    catch { response.writeHead(400); response.end('Invalid path'); return; }
+    if (pathname==='/api/hil/frames' || pathname==='/api/hil/samples') {
+      const lastAudit = engine.audit();
+      if (!lastAudit) { response.writeHead(404); response.end(); return; }
+      if (pathname.endsWith('frames')) return lastAudit.export(response);
+      const params=new URL(request.url,'http://localhost').searchParams;
+      const sameSession = params.has('sessionId') ? params.get('sessionId') === lastAudit.sessionId
+        : Number(params.get('start')) === lastAudit.start;
+      const cursor=sameSession ? Number(params.get('after')) : 0;
+      response.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
+      response.end(JSON.stringify(lastAudit.samples(cursor)));
+      return;
+    }
+    if (pathname === '/api/state') {
+      let snapshot;
+      try { snapshot = await state(); }
+      catch { response.writeHead(503); response.end(); return; }
+      response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.end(JSON.stringify(snapshot));
+      return;
+    }
+    const base = path.resolve(staticDir);
+    let filename = path.resolve(base, `.${pathname === '/' ? '/index.html' : pathname}`);
+    if (filename !== base && !filename.startsWith(`${base}${path.sep}`)) { response.writeHead(403); response.end('Forbidden'); return; }
+    try {
+      if (!path.extname(filename)) filename = path.join(base, 'index.html');
+      const body = await readFile(filename);
+      response.writeHead(200, { 'content-type': contentTypes[path.extname(filename)] ?? 'application/octet-stream' });
+      response.end(request.method === 'HEAD' ? undefined : body);
+    } catch {
+      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('前端文件尚未构建，请执行 npm run build，或使用 npm run dev。');
+    }
+  });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+
+  async function stateForSocket(socket) {
+    try {
+      const snapshot = await state();
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(snapshot));
+    } catch { socket.close(1011, 'Simulation unavailable'); }
+  }
+  wss.on('connection', socket => {
+    stateForSocket(socket);
+    socket.on('message', async raw => {
+      let message;
+      try {
+        message = JSON.parse(raw.toString());
+        const snapshot = await command(message);
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({...snapshot, ...(typeof message.requestId === 'string' ? {requestId:message.requestId} : {})}));
+      } catch (error) {
+        event('error', error.message);
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'error', message: error.message, ...(typeof message?.requestId === 'string' ? {requestId:message.requestId} : {}) }));
+      }
+    });
+    socket.on('error', error => event('warning', `浏览器连接异常：${error.message}`));
+  });
+
+  let broadcasting = false;
+  const broadcast = setInterval(async () => {
+    if (!wss.clients.size || broadcasting) return;
+    broadcasting = true;
+    let payload;
+    try { payload = JSON.stringify(await state()); }
+    catch { for (const client of wss.clients) client.close(1011, 'Simulation unavailable'); return; }
+    finally { broadcasting = false; }
     for (const client of wss.clients) if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 256 * 1024) client.send(payload);
   }, broadcastMs);
 
-  event('info', '车辆模型就绪；软件板卡将在服务监听后启动');
   return {
     server, wss, bridge, simulation, state, command,
     async listen({ port = 3000, host = '127.0.0.1' } = {}) {
@@ -371,12 +445,8 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
     async close() {
       if (closed) return;
       closed = true;
-      clearInterval(loop);
       clearInterval(broadcast);
-      pause();
-      await commandQueue;
-      pause();
-      await disconnectController();
+      await engine.close();
       for (const client of wss.clients) client.terminate();
       await new Promise(resolve => wss.close(resolve));
       if (server.listening) await new Promise(resolve => server.close(resolve));
@@ -385,7 +455,7 @@ export function createSimulationServer({ simulation = new Simulation(), staticDi
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = createSimulationServer();
+  const app = createSimulationServer({ isolated: true });
   const port = Number(process.env.PORT ?? 3000);
   try {
     await app.listen({ port });

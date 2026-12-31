@@ -51,12 +51,13 @@ export class HilAudit {
   sessionId = crypto.randomUUID();
   endedAt = null;
   endedReason = null;
-  constructor(clock) { this.clock = clock; }
+  constructor(clock, publish) { this.clock = clock; this.publish = publish; }
   end(reason) {
     if (this.endedAt !== null) return;
     this.mark(reason);
     this.endedAt = Date.now();
     this.endedReason = reason;
+    this.publish?.({end:{endedAt:this.endedAt, endedReason:reason}});
   }
   metadata() {
     return {sessionId:this.sessionId, active:this.endedAt === null, controllerSource:'hardware',
@@ -65,8 +66,18 @@ export class HilAudit {
   push(data) {
     if (this.endedAt !== null) return;
     const n = ++this.count;
-    this.rows[(n-1)%limit] = {n,ms:Math.round((performance.now()-this.origin)*1000)/1000,
+    const row = {n,ms:Math.round((performance.now()-this.origin)*1000)/1000,
       ...this.clock(),epoch:this.epoch,invalid:this.invalid,...data};
+    if (this.publish) {
+      const session = n === 1 ? {sessionId:this.sessionId,start:this.start,config:this.config} : undefined;
+      this.publish({session,row});
+    } else this.append(row);
+  }
+  append(row) {
+    this.count = row.n;
+    this.epoch = row.epoch;
+    this.invalid = row.invalid;
+    this.rows[(row.n-1)%limit] = row;
   }
   mark(event, reset=false) {
     if (reset) { this.epoch++; this.invalid=false; }
@@ -75,7 +86,7 @@ export class HilAudit {
   packet(dir,id,packet,info) {
     this.push({dir,id,hex:packet.toString('hex'),...info});
   }
-  get first() { return this.count-this.rows.length+1; }
+  get first() { return Math.max(1,this.count-limit+1); }
   // Only fetch the visible samples. Never broadcast the ring on the state socket.
   samples(after) {
     const rows=[];

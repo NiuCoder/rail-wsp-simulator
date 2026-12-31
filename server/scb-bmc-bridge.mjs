@@ -74,8 +74,8 @@ export class ScbBmcBridge {
     this.resetStatus();
   }
 
-  enableAudit(clock) {
-    this.audit = new HilAudit(clock);
+  enableAudit(clock, publishAudit) {
+    this.audit = new HilAudit(clock, publishAudit);
     const {endian,unitN,forceMode,freeDrive,host,sourceIp,slipFeedback,slipDivisor,
       scbCycleMs,bmcCycleMs,bmcTimeoutMs,scbTimeoutMs,presetDirection,directionPolarity,
       multicastLoopback,maxSameLifeFrames,rxMulticastGroups,txMulticastGroups} = this.config;
@@ -191,7 +191,7 @@ export class ScbBmcBridge {
     return { comId: null, sequenceCounter: null, payload: datagram };
   }
 
-  async connect(options = {}, { bindAddress = '0.0.0.0', onReady, auditClock } = {}) {
+  async connect(options = {}, { bindAddress = '0.0.0.0', onReady, auditClock, publishAudit } = {}) {
     await this.disconnect();
     this.resetStatus();
     const normalized = { ...options };
@@ -324,7 +324,7 @@ export class ScbBmcBridge {
     this.scb = { ...createChannelStats(cfg.scbCycleMs, cfg.scbTimeoutMs), connected: true, localPort: this.config.scbLocalPort, port: cfg.scbRemotePort };
     this.bmc = { ...createChannelStats(cfg.bmcCycleMs, cfg.bmcTimeoutMs), connected: true, localPort: this.config.bmcLocalPort, port: cfg.bmcRemotePort };
 
-    if (auditClock && cfg.framing==='trdp-pd') this.enableAudit(auditClock);
+    if (auditClock && cfg.framing==='trdp-pd') this.enableAudit(auditClock, publishAudit);
     if (shareSocket) {
       scbSocket.on('message', (msg,peer) => this.receiveShared(msg,peer.address));
       scbSocket.on('error', (err) => this.fault(`TRDP 套接字错误：${err.message}`));
@@ -574,7 +574,7 @@ export class ScbBmcBridge {
     // After a host stall, a queued packet can run before the timer.
     this.checkWatchdog();
     if (!this.accept(COM_IDS.PUB_BMC1,sequenceCounter,decoded.lifeSignal,source,datagram,decoded)) return;
-    if (decoded.extended && this.protection[0]?.bits !== (payload[25] & 127)) {
+    if (this.protection[0]?.bits !== (payload[25] & 127)) {
       this.protection.unshift({ time: this.getSnapshot().time, life: decoded.lifeSignal, bits: payload[25] & 127 });
       this.protection.length = Math.min(this.protection.length, 20);
     }

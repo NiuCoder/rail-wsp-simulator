@@ -65,7 +65,7 @@ test('no kinetic-energy creation in flat coasting or braking, including locking 
 });
 
 test('single, multiple and all-axle low adhesion lock only the requested axes', () => {
-  for (const [scenario, expected] of [['single', [1]], ['multi', [1, 3]], ['all', [1, 2, 3, 4]]]) {
+  for (const [scenario, expected] of [['single', [1]], ['single2', [2]], ['single3', [3]], ['single4', [4]], ['multi', [1, 3]], ['all', [1, 2, 3, 4]]]) {
     const sim = new Simulation({ scenario });
     const state = advance(sim, 4, 0.01, BRAKE_FORCES);
     assert.deepEqual(state.axles.filter(axle => axle.state === 'locked').map(axle => axle.id), expected);

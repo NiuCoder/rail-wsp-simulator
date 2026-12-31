@@ -67,7 +67,7 @@ test('21301 protection bits, same life and late sequence, rollover and clearing'
   assert.deepEqual(bridge.snapshot().protection.map(x=>x.bits),[0,0x56]);
   assert.throws(()=>bridge.applyPubBmc(Buffer.alloc(52)),/51/);
 
-  // Official V0.2 34-byte PUB_BMC1 frame (offsets 15..33 are reserved)
+  // Real VCU 34-byte PUB_BMC1 frame packs slip/recover@15, heavy/valid@16, decSlip@17, slipRate@26..33 (no usAx)
   const v02 = Buffer.alloc(34);
   v02.writeUInt16BE(2, 0);
   v02[2] = 0b01111101; // refSpeedValid + brakeCmd + Ax1..4 valid
@@ -76,14 +76,32 @@ test('21301 protection bits, same life and late sequence, rollover and clearing'
   v02.writeUInt16BE(120, 7);  // 12.0 kN
   v02.writeUInt16BE(100, 9);  // 10.0 kN
   v02.writeUInt16BE(80, 11);  // 8.0 kN
-  v02[25] = 0xff; // reserved in 34B frame, must not trigger protection events
-  const decoded34 = decodePubBmc(v02, { endian: 'BE', forceMode: 'ratio', unitN: 100 });
+  v02[15] = 0x05; // Ax1 & Ax3 slipFlag
+  v02[16] = 0xf0; // Ax1..4 speedValid
+  v02[17] = 0xee; // decInstSlip & decSmSlip bitmask (not usAx!)
+  v02[25] = 0x40; // wspActive
+  v02.writeUInt16BE(12, 26);  // Ax1 slipRatePct = 12%
+  const decoded34 = decodePubBmc(v02, { endian: 'BE', forceMode: 'ratio', unitN: 100, slipDivisor: 1 });
   assert.equal(decoded34.extended, false);
-  assert.deepEqual(decoded34.effectiveForcesN, [15000, 12000, 10000, 8000]);
   assert.deepEqual(decoded34.usAx, [100, 100, 100, 100]);
+  assert.deepEqual(decoded34.effectiveForcesN, [15000, 12000, 10000, 8000]);
+  assert.deepEqual(decoded34.slipFlag, [true, false, true, false]);
+  assert.deepEqual(decoded34.decInstSlip, [false, true, true, true]);
+  assert.deepEqual(decoded34.decSmSlip, [false, true, true, true]);
+  assert.equal(decoded34.wspActive, true);
+  assert.equal(decoded34.slipRatePct[0], 12);
   bridge.applyPubBmc(v02, 2);
-  assert.deepEqual(bridge.snapshot().output.effectiveForcesN, [15000, 12000, 10000, 8000]);
-  assert.equal(bridge.snapshot().protection.length, 2);
+  assert.equal(bridge.snapshot().protection[0].bits, 0x40);
+
+  // Captured real VCU 34-byte frame regression
+  const real34 = decodePubBmc(Buffer.from('a686ff138800a300a300a300a33000fff0ee00000000000000000064002a002a002a', 'hex'),
+    { endian: 'BE', forceMode: 'direct', unitN: 100, slipDivisor: 1 });
+  assert.equal(real34.refSpeedKmh, 50);
+  assert.deepEqual(real34.effectiveForcesN, [16300, 16300, 16300, 16300]);
+  assert.deepEqual(real34.usAx, [100, 100, 100, 100]);
+  assert.deepEqual(real34.slipRatePct, [100, 42, 42, 42]);
+  assert.deepEqual(real34.decInstSlip, [false, true, true, true]);
+  assert.deepEqual(real34.decSmSlip, [false, true, true, true]);
 });
 
 test('BMC self-test and heavy-slip input can be isolated from simulation state', () => {

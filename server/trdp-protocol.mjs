@@ -421,12 +421,14 @@ export function decodeVcuStatus(buffer, { endian = 'BE' } = {}) {
 export function decodePubBmc(buffer, { endian = 'BE', forceMode = 'ratio', unitN = BMC_SETVAL_UNIT_N, slipDivisor = 100 } = {}) {
   checkEndian(endian);
   if (!Buffer.isBuffer(buffer) || buffer.length < PUB_BMC_MIN_SIZE) throw new Error(`PUB_BMC1 长度不足 ${PUB_BMC_MIN_SIZE} 字节`);
+  // Real VCU 34-byte frames pack: 15 (slip/recover), 16 (heavy/valid), 17 (decInst/decSm bitmask),
+  // 26..33 (slipRatePct1..4), with no usAx ratio words; 51-byte frames carry usAx@17..24 and decel@34..50.
   const extended = buffer.length >= PUB_BMC_SIZE;
   const b2 = buffer[2];
-  const b15 = extended ? buffer[15] : 0;
-  const b16 = extended ? buffer[16] : 0;
-  const b25 = extended ? buffer[25] : 0;
-  const b50 = extended ? buffer[50] : 0;
+  const b15 = buffer[15];
+  const b16 = buffer[16];
+  const b25 = buffer[25];
+  const bDecSlip = extended ? buffer[50] : buffer[17];
   const brakeCmd = Boolean(b2 & (1 << 2));
   const setValValid = [0, 1, 2, 3].map(i => Boolean(b2 & (1 << (3 + i))));
   const setValRaw = [0, 1, 2, 3].map(i => readU16(buffer, 5 + i * 2, endian));
@@ -451,17 +453,17 @@ export function decodePubBmc(buffer, { endian = 'BE', forceMode = 'ratio', unitN
     slipFlag: [0, 1, 2, 3].map(i => Boolean(b15 & (1 << i))),
     slipRecover: [0, 1, 2, 3].map(i => Boolean(b15 & (1 << (4 + i)))),
     heavySlip: [0, 1, 2, 3].map(i => Boolean(b16 & (1 << i))),
-    speedValid: extended ? [0, 1, 2, 3].map(i => Boolean(b16 & (1 << (4 + i)))) : [true, true, true, true],
+    speedValid: [0, 1, 2, 3].map(i => Boolean(b16 & (1 << (4 + i)))),
     usAx,
     allAxleSlip: Boolean(b25 & 1),
     forceAx2Release: Boolean(b25 & 2),
     reliefCut: [0, 1, 2, 3].map(i => Boolean(b25 & (4 << i))),
     wspActive: Boolean(b25 & 64),
-    slipRatePct: extended ? [0, 1, 2, 3].map(i => readU16(buffer, 26 + i * 2, endian) / slipDivisor) : [0, 0, 0, 0],
+    slipRatePct: [0, 1, 2, 3].map(i => readU16(buffer, 26 + i * 2, endian) / slipDivisor),
     instDecel: extended ? [0, 1, 2, 3].map(i => readU16(buffer, 34 + i * 2, endian)) : [0, 0, 0, 0],
     smoothDecel: extended ? [0, 1, 2, 3].map(i => readU16(buffer, 42 + i * 2, endian)) : [0, 0, 0, 0],
-    decInstSlip: [0, 1, 2, 3].map(i => Boolean(b50 & (1 << i))),
-    decSmSlip: [0, 1, 2, 3].map(i => Boolean(b50 & (1 << (4 + i)))),
+    decInstSlip: [0, 1, 2, 3].map(i => Boolean(bDecSlip & (1 << i))),
+    decSmSlip: [0, 1, 2, 3].map(i => Boolean(bDecSlip & (1 << (4 + i)))),
     effectiveForcesN,
   };
 }

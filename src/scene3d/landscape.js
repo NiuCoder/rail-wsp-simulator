@@ -36,15 +36,6 @@ export function buildLandscape(scene, random) {
   skyline(scene, random);
   const verge = assembly();
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 42; i++) {
-      const x = -100 + i * 4.7 + random() * 3;
-      const z = side * (26 + random() * 38);
-      const h = 3 + random() * 5;
-      verge.box(0x685a47, x, 1, z, 0.3, 2, 0.3);
-      const leaf = i % 2 ? 0x476955 : 0x607957;
-      verge.add(new THREE.ConeGeometry(h * 0.31, h * 0.68, 7), leaf, x, 1 + h * 0.34, z);
-      verge.add(new THREE.ConeGeometry(h * 0.23, h * 0.72, 7), leaf, x, 1 + h * 0.64, z);
-    }
     for (let i = 0; i < 5; i++) {
       const h = 4 + random() * 4;
       const x = -82 + i * 37;

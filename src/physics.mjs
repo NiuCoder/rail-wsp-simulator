@@ -10,7 +10,10 @@ export const ADHESION_TABLE = Object.freeze([
 
 export const SCENARIOS = Object.freeze([
   { id: 'dry', name: '正常干轨', description: '四轴保持基准黏着条件。' },
-  { id: 'single', name: '单轴低黏着', description: '默认在 2–10 s 将第 1 轴置于低黏着条件。' },
+  { id: 'single', name: '单轴低黏着 · 1 轴', description: '默认在 2–10 s 将第 1 轴置于低黏着条件。' },
+  { id: 'single2', name: '单轴低黏着 · 2 轴', description: '默认在 2–10 s 将第 2 轴置于低黏着条件。' },
+  { id: 'single3', name: '单轴低黏着 · 3 轴', description: '默认在 2–10 s 将第 3 轴置于低黏着条件。' },
+  { id: 'single4', name: '单轴低黏着 · 4 轴', description: '默认在 2–10 s 将第 4 轴置于低黏着条件。' },
   { id: 'multi', name: '多轴低黏着', description: '默认在 2–10 s 将第 1、3 轴置于低黏着条件。' },
   { id: 'all', name: '全轴低黏着', description: '四轴同时降低黏着，考验仅依赖轮速的参考速度估计。' },
   { id: 'patch', name: '局部污染轨段', description: '各轴按实际纵向位置依次经过低黏着轨段。' },
@@ -208,6 +211,9 @@ export class Simulation {
     let mu = c.dryMu;
     const inTime = this.time + 1e-9 >= c.lowAdhesionStart && this.time < c.lowAdhesionEnd - 1e-9;
     if (c.scenario === 'single' && inTime && index === 0) mu = c.lowMu;
+    else if (c.scenario === 'single2' && inTime && index === 1) mu = c.lowMu;
+    else if (c.scenario === 'single3' && inTime && index === 2) mu = c.lowMu;
+    else if (c.scenario === 'single4' && inTime && index === 3) mu = c.lowMu;
     else if (c.scenario === 'multi' && inTime && (index === 0 || index === 2)) mu = c.lowMu;
     else if (c.scenario === 'all' && inTime) mu = c.lowMu;
     else if (c.scenario === 'patch' && position >= c.patchStart && position < c.patchEnd) mu = c.lowMu;

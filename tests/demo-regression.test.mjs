@@ -24,7 +24,7 @@ function run(scenario, params = DEFAULT_BOARD_PARAMS) {
 }
 
 test('default demo preserves braking on unaffected axles and recovers sliding axles', () => {
-  for (const [scenario, affected] of [['dry', []], ['single', [0]], ['multi', [0, 2]], ['all', [0, 1, 2, 3]]]) {
+  for (const [scenario, affected] of [['dry', []], ['single', [0]], ['single2', [1]], ['single3', [2]], ['single4', [3]], ['multi', [0, 2]], ['all', [0, 1, 2, 3]]]) {
     const report = run(scenario);
     report.axes.forEach((a, i) => {
       if (!affected.includes(i)) assert.equal(a.reductions, 0, scenario + ' axle ' + (i + 1));
